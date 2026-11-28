@@ -1,4 +1,25 @@
 import { useLocales } from 'expo-localization';
+import { useMemo } from 'react';
+
+type TimeUnit = 'hour' | 'minute' | 'second';
+
+/**
+ * A duration in whole hours, minutes and seconds, leaving out the parts that are zero, such as "2 min 5 s".
+ * `unitName` names the unit of one part; a no-break space keeps each number with its unit.
+ */
+function formatDuration(ms: number, unitName: (value: number, unit: TimeUnit) => string): string {
+  const total = Math.floor(ms / 1000);
+  const parts: [number, TimeUnit][] = [
+    [Math.floor(total / 3600), 'hour'],
+    [Math.floor((total % 3600) / 60), 'minute'],
+    [total % 60, 'second'],
+  ];
+  const shown = parts.filter(([value]) => value > 0);
+  const kept: [number, TimeUnit][] = shown.length > 0 ? shown : [[0, 'second']];
+  return kept.map(([value, unit]) => `${value} ${unitName(value, unit)}`).join(' ');
+}
+
+const SYMBOLS: Record<TimeUnit, string> = { hour: 'h', minute: 'min', second: 's' };
 
 /** Every string the user reads or hears. French is typed against English, so neither can miss a key. */
 const en = {
@@ -10,6 +31,18 @@ const en = {
   conversations: {
     empty: 'No Conversations yet',
     emptyHint: 'Your Conversations will appear here once the Device captures speech.',
+    state: {
+      inProgress: 'In progress',
+      pending: 'Pending',
+    },
+    summary: (length: string, state: string) => `${length} · ${state}`,
+    summaryLabel: (length: string, state: string) => `${length}, ${state}`,
+    close: 'Close',
+    closeLabel: 'Close the Conversation in progress',
+  },
+  duration: {
+    short: (ms: number) => formatDuration(ms, (_, unit) => SYMBOLS[unit]),
+    long: (ms: number) => formatDuration(ms, (value, unit) => (value === 1 ? unit : `${unit}s`)),
   },
   device: {
     checking: 'Checking Bluetooth…',
@@ -43,11 +76,14 @@ const en = {
     },
   },
   settings: {
+    silenceDuration: 'Close a Conversation after a silence of',
     version: (version: string) => `Version ${version}`,
   },
 };
 
 export type Strings = typeof en;
+
+const FRENCH_UNITS: Record<TimeUnit, string> = { hour: 'heure', minute: 'minute', second: 'seconde' };
 
 // French typography: a no-break space ( ) before the colon and the percent sign.
 const fr: Strings = {
@@ -59,6 +95,20 @@ const fr: Strings = {
   conversations: {
     empty: 'Aucune conversation pour l’instant',
     emptyHint: 'Vos conversations apparaîtront ici dès que l’appareil captera de la parole.',
+    state: {
+      inProgress: 'En cours',
+      pending: 'En attente',
+    },
+    summary: (length: string, state: string) => `${length} · ${state}`,
+    summaryLabel: (length: string, state: string) => `${length}, ${state}`,
+    close: 'Terminer',
+    closeLabel: 'Terminer la conversation en cours',
+  },
+  duration: {
+    short: (ms: number) => formatDuration(ms, (_, unit) => SYMBOLS[unit]),
+    // In French, 0 and 1 take the singular.
+    long: (ms: number) =>
+      formatDuration(ms, (value, unit) => (value < 2 ? FRENCH_UNITS[unit] : `${FRENCH_UNITS[unit]}s`)),
   },
   device: {
     checking: 'Vérification du Bluetooth…',
@@ -93,6 +143,7 @@ const fr: Strings = {
     },
   },
   settings: {
+    silenceDuration: 'Terminer une conversation après un silence de',
     version: (version: string) => `Version ${version}`,
   },
 };
@@ -101,4 +152,30 @@ const fr: Strings = {
 export function useStrings(): Strings {
   const [locale] = useLocales();
   return locale?.languageCode === 'fr' ? fr : en;
+}
+
+/**
+ * The locale the app writes dates in: the phone's own when the app speaks its language, otherwise English as written
+ * in the phone's region, so that dates read in the same language as the strings.
+ */
+function useDateLocale(): string {
+  const [locale] = useLocales();
+  if (!locale) return 'en';
+  if (locale.languageCode === 'fr' || locale.languageCode === 'en') return locale.languageTag;
+  return locale.regionCode ? `en-${locale.regionCode}` : 'en';
+}
+
+/** Writes a moment as a date and a time in the app's language, such as "28 Nov 2026, 09:00". */
+export function useDateTimeFormatter(): (ms: number) => string {
+  const languageTag = useDateLocale();
+  return useMemo(() => {
+    const format = new Intl.DateTimeFormat(languageTag, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+    return (ms) => format.format(new Date(ms));
+  }, [languageTag]);
 }

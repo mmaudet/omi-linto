@@ -1,3 +1,5 @@
+import type { SilenceDuration } from './settings';
+
 export interface NearbyDevice {
   readonly id: string;
   readonly name: string | null;
@@ -36,6 +38,25 @@ export interface DeviceState {
   readonly problem: DeviceProblem | null;
 }
 
+/** Where a Conversation stands: still going on, or closed and waiting for its transcription. */
+export type ConversationState = 'inProgress' | 'pending';
+
+export interface Conversation {
+  readonly id: number;
+  /** When its speech started, in milliseconds since the Unix epoch. */
+  readonly startedAt: number;
+  /** From its first speech to its last. While it is in progress: how long it has lasted so far, in whole seconds. */
+  readonly durationMs: number;
+  readonly state: ConversationState;
+}
+
+export interface Settings {
+  readonly silenceDurationMs: SilenceDuration;
+}
+
 export interface EngineState {
   readonly device: DeviceState;
+  /** Newest first. */
+  readonly conversations: readonly Conversation[];
+  readonly settings: Settings;
 }

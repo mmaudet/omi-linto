@@ -1,14 +1,25 @@
+import { createCapture } from './capture';
+import type { Clock } from './clock';
+import { createConversations } from './conversations';
+import { migrate, type Database } from './database';
 import { createDeviceController, initialDeviceState } from './device';
 import type { DeviceLink } from './device-link';
 import type { Logger } from './logger';
+import type { OpusDecoder } from './opus';
+import { createSettings, initialSettings, type SilenceDuration } from './settings';
 import type { EngineState } from './state';
 import { createStore, type Store } from './store';
 import type { Timers } from './timers';
+import type { VoiceActivity } from './voice-activity';
 
 export interface EnginePorts {
   readonly deviceLink: DeviceLink;
   readonly timers: Timers;
+  readonly clock: Clock;
   readonly logger: Logger;
+  readonly database: Database;
+  readonly opusDecoder: OpusDecoder;
+  readonly voiceActivity: VoiceActivity;
 }
 
 export interface EngineCommands {
@@ -19,10 +30,17 @@ export interface EngineCommands {
   startScan(): Promise<void>;
   /** Chooses this Device as the user's and connects to it. */
   pair(deviceId: string): Promise<void>;
+  /** Closes the Conversation in progress now, without waiting for the silence. Speech that goes on opens the next. */
+  closeConversation(): Promise<void>;
+  /** Changes how long a silence closes the Conversation in progress after, the one going on included. */
+  setSilenceDuration(duration: SilenceDuration): Promise<void>;
 }
 
 export interface Engine {
-  /** Reads where the phone stands (Bluetooth access and status) before the UI shows anything that depends on it. */
+  /**
+   * Opens the database, then reads where the phone stands (Bluetooth access and status), before the UI shows
+   * anything that depends on it.
+   */
   start(): Promise<void>;
   getState(): EngineState;
   subscribe(listener: () => void): () => void;
@@ -30,11 +48,27 @@ export interface Engine {
 }
 
 export function createEngine(ports: EnginePorts): Engine {
-  const store = createStore<EngineState>({ device: initialDeviceState });
-  const device = createDeviceController(ports, slice(store, 'device'));
+  const store = createStore<EngineState>({
+    device: initialDeviceState,
+    conversations: [],
+    settings: initialSettings,
+  });
+  const settings = createSettings(ports, slice(store, 'settings'));
+  const conversations = createConversations(
+    ports,
+    slice(store, 'conversations'),
+    () => store.get().settings.silenceDurationMs,
+  );
+  const capture = createCapture(ports, conversations);
+  const device = createDeviceController(ports, slice(store, 'device'), capture.start);
 
   return {
-    start: device.start,
+    async start() {
+      await migrate(ports.database);
+      await settings.load();
+      await conversations.load();
+      await device.start();
+    },
     getState: store.get,
     subscribe: store.subscribe,
     commands: {
@@ -42,6 +76,14 @@ export function createEngine(ports: EnginePorts): Engine {
       requestBluetoothAccess: device.requestBluetoothAccess,
       startScan: device.startScan,
       pair: device.pair,
+      async closeConversation() {
+        capture.restartSpeech();
+        await conversations.closeConversation();
+      },
+      async setSilenceDuration(duration) {
+        await settings.setSilenceDuration(duration);
+        await conversations.silenceDurationChanged();
+      },
     },
   };
 }

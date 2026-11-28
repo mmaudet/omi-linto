@@ -22,19 +22,25 @@ export function Heading({ children }: { children: ReactNode }) {
   );
 }
 
-/** Body text. `announceChanges` makes the screen reader announce each change, as for a connection status. */
+/**
+ * Body text. `announceChanges` makes the screen reader announce each change, as for a connection status;
+ * `accessibilityLabel` replaces the text for the screen reader, as for abbreviations.
+ */
 export function Body({
   children,
   muted,
   announceChanges,
+  accessibilityLabel,
 }: {
   children: ReactNode;
   muted?: boolean;
   announceChanges?: boolean;
+  accessibilityLabel?: string;
 }) {
   const palette = usePalette();
   return (
     <Text
+      accessibilityLabel={accessibilityLabel}
       accessibilityLiveRegion={announceChanges ? 'polite' : 'none'}
       style={[styles.body, { color: muted ? palette.mutedText : palette.text }]}
     >
@@ -86,6 +92,41 @@ export function Button({ label, accessibilityLabel, onPress, disabled = false, b
   );
 }
 
+interface RadioGroupProps<T> {
+  readonly label: string;
+  readonly options: readonly { readonly value: T; readonly label: string }[];
+  readonly value: T;
+  readonly onChange: (value: T) => void;
+}
+
+/** A choice of one option among a few, read by the screen reader as a group of radio buttons. */
+export function RadioGroup<T extends string | number>({ label, options, value, onChange }: RadioGroupProps<T>) {
+  const palette = usePalette();
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.radioGroup}>
+      <Text style={[styles.body, styles.radioGroupLabel, { color: palette.text }]}>{label}</Text>
+      {options.map((option) => {
+        const checked = option.value === value;
+        return (
+          <Pressable
+            key={option.value}
+            accessibilityRole="radio"
+            accessibilityLabel={option.label}
+            accessibilityState={{ checked }}
+            onPress={() => onChange(option.value)}
+            style={({ pressed }) => [styles.radio, { opacity: pressed ? 0.8 : 1 }]}
+          >
+            <View style={[styles.radioOuter, { borderColor: checked ? palette.primary : palette.mutedText }]}>
+              {checked && <View style={[styles.radioInner, { backgroundColor: palette.primary }]} />}
+            </View>
+            <Text style={[styles.body, { color: palette.text }]}>{option.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: {
     flexGrow: 1,
@@ -122,5 +163,30 @@ const styles = StyleSheet.create({
   buttonLabel: {
     fontSize: 16,
     fontWeight: '600',
+  },
+  radioGroup: {
+    gap: 4,
+  },
+  radioGroupLabel: {
+    fontWeight: '600',
+  },
+  radio: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  radioOuter: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  radioInner: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
   },
 });

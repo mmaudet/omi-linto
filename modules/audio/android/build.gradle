@@ -1,0 +1,24 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'io.github.mmaudet.omilinto'
+version = '0.1.0'
+
+android {
+  namespace 'io.github.mmaudet.omilinto.audio'
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+  sourceSets {
+    // The Silero VAD model: the very file the tests run on Node.
+    main.assets.srcDir '../models'
+  }
+}
+
+dependencies {
+  // The version the tests run on Node (onnxruntime-node), so that both run the model alike.
+  implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.31.1'
+}

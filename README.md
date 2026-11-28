@@ -4,7 +4,7 @@ An alternative to the official app of the Omi wearable, called the Device here. 
 
 The V1 spec is [issue #1](https://github.com/mmaudet/omi-linto/issues/1). The domain language is in [GLOSSARY.md](GLOSSARY.md) and the decisions are in [docs/adr](docs/adr).
 
-**Status:** walking skeleton ([#5](https://github.com/mmaudet/omi-linto/issues/5)). On Android, the app finds the Device, pairs it, and shows its connection and battery level.
+**Status:** Capture ([#6](https://github.com/mmaudet/omi-linto/issues/6)). On Android, the app finds the Device, pairs it, and shows its connection and battery level. While they are connected, it cuts the speech the Device hears into Conversations, without network or credentials.
 
 ## Requirements
 
@@ -43,11 +43,15 @@ JAVA_HOME=$(/usr/libexec/java_home -v 21) npx expo run:android
 ## Owner check on a real phone
 
 1. Release the Device from the official Omi app: force-stop it (Settings › Apps › Omi › Force stop) or remove the Device from it. The Device talks to one phone at a time and stops advertising while connected.
-2. Open omi-linto and go to the Device tab. Read the explanation, tap **Continue** and allow **Nearby devices**.
-3. Tap **Find my Device**, then **Pair** next to the Device. If the search finds nothing within 30 seconds, the screen says so.
-4. The Device shows **Connected** and its battery level.
-5. Switch the Device off. It shows **Disconnected**.
-6. Go through the three tabs with the phone in dark theme, in French, at the largest font size, and with TalkBack on. The screens follow the theme and the language, the text grows without being cut off, TalkBack reads a label for every control, and it announces the connection status and the battery level when they change.
+2. Turn airplane mode on, then Bluetooth back on: Capture needs no network. Reach Metro over USB.
+3. Open omi-linto and go to the Device tab. Read the explanation, tap **Continue** and allow **Nearby devices**.
+4. Tap **Find my Device**, then **Pair** next to the Device. If the search finds nothing within 30 seconds, the screen says so.
+5. The Device shows **Connected** and its battery level.
+6. With the app in the foreground, speak near the Device. The Conversations tab shows a Conversation **In progress**, whose duration grows.
+7. Stop speaking. Two minutes after the last speech, the Conversation shows **Pending**, with the duration of its speech. In Settings, a shorter silence closes the next Conversations sooner.
+8. Speak again, and tap **Close** on the Conversation in progress while you speak: it closes at once, and the speech that goes on starts a new Conversation.
+9. Stop speaking, then switch the Device off. It shows **Disconnected**, and the Conversation stays **In progress** until two minutes after the last speech, then shows **Pending**.
+10. Go through the three tabs with the phone in dark theme, in French, at the largest font size, and with TalkBack on. The screens follow the theme and the language, the text grows without being cut off, TalkBack reads a label for every control, and it announces the connection status and the battery level when they change.
 
 The app keeps its logs on the phone, as JSON lines. On a development build, read them with:
 
@@ -57,10 +61,11 @@ adb shell run-as io.github.mmaudet.omilinto cat files/logs/app.log
 
 ## Layout
 
-- `src/engine`: the headless engine. The UI sends it commands and renders its observable state. It reaches the platform only through ports: the Device link (Bluetooth at the level of characteristics), timers and the logger.
-- `src/adapters`: the phone's side of the ports. Bluetooth goes through react-native-ble-plx ([ADR 0001](docs/adr/0001-react-native-instead-of-flutter.md)).
+- `src/engine`: the headless engine. The UI sends it commands and renders its observable state. It reaches the platform only through ports: the Device link (Bluetooth at the level of characteristics), the clock and timers, the logger, the database (SQLite), Opus decoding and voice activity (Silero VAD).
+- `src/adapters`: the phone's side of the ports. Bluetooth goes through react-native-ble-plx ([ADR 0001](docs/adr/0001-react-native-instead-of-flutter.md)), the database through expo-sqlite.
+- `modules/audio`: a local Expo module for Android. It decodes the Device's Opus frames with MediaCodec and runs Silero VAD with ONNX Runtime. Its model is the file the tests use ([models/README.md](modules/audio/models/README.md)).
 - `src/app` and `src/ui`: the screens, with Expo Router. Every string exists in English and French, following the phone's language. The screens follow the system's light or dark theme and font size, and label every control for screen readers.
-- `test`: the engine tests and their fakes.
+- `test`: the engine tests, their fakes and their Node adapters: libopus in WebAssembly, onnxruntime-node and node:sqlite. The fake Device sends real Opus frames of test speech ([fixtures/README.md](test/fixtures/README.md)).
 
 The app name, the Android package `io.github.mmaudet.omilinto` and the `omilinto` scheme are provisional, until [#2](https://github.com/mmaudet/omi-linto/issues/2) settles them.
 

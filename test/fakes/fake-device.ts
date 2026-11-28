@@ -6,14 +6,27 @@ import type { Advertisement } from '../../src/engine';
 // assigned numbers 0x180F and 0x2A19). These literals are kept apart from the engine's own constants on purpose,
 // so that a wrong UUID in the engine fails a test instead of being copied here.
 const OMI_AUDIO_SERVICE = '19b10000-e8f2-537e-4f6c-d104768a1214';
+const AUDIO_DATA = '19b10001-e8f2-537e-4f6c-d104768a1214';
 const DEVICE_INFORMATION_SERVICE = '0000180a-0000-1000-8000-00805f9b34fb';
 const BATTERY_SERVICE = '0000180f-0000-1000-8000-00805f9b34fb';
 const BATTERY_LEVEL = '00002a19-0000-1000-8000-00805f9b34fb';
+
+/**
+ * The encoder never makes a frame longer than this: codec.c hands opus_encode a buffer of CODEC_OUTPUT_MAX_BYTES
+ * (config.h), and transport.c drops anything longer.
+ */
+const MAX_FRAME_BYTES = 160;
+/** Each notification spends 3 bytes on the ATT header and 3 on the packet header (push_to_gatt in transport.c). */
+const NOTIFICATION_OVERHEAD = 6;
 
 export interface FakeDeviceOptions {
   readonly name?: string;
   readonly rssi?: number;
   readonly batteryLevel?: number;
+  /** The ATT MTU of the connection; the phone asks for 512, as Omi's own app does. */
+  readonly mtu?: number;
+  /** The phone misses one audio notification in this many. */
+  readonly lossEvery?: number;
 }
 
 type Listener = (value: Uint8Array) => void;
@@ -24,8 +37,12 @@ export class FakeDevice {
   readonly name: string;
   readonly rssi: number;
   private batteryLevel: number;
+  private readonly mtu: number;
+  private readonly lossEvery: number | null;
   private switchedOn = true;
   private readWillFail = false;
+  /** The firmware numbers every audio notification, on 16 bits that wrap around. */
+  private nextPacketId = 0;
   /** The phone connected to the Device. The firmware accepts one connection (CONFIG_BT_MAX_CONN=1). */
   private central: { onDisconnected: () => void } | null = null;
   private readonly subscribers = new Map<string, Set<Listener>>();
@@ -35,6 +52,8 @@ export class FakeDevice {
     this.name = options.name ?? 'Omi';
     this.rssi = options.rssi ?? -60;
     this.batteryLevel = options.batteryLevel ?? 80;
+    this.mtu = options.mtu ?? 512;
+    this.lossEvery = options.lossEvery ?? null;
   }
 
   /** What a scan hears: nothing while the Device is off or connected, since it then stops advertising. */
@@ -69,6 +88,23 @@ export class FakeDevice {
     this.notify(BATTERY_SERVICE, BATTERY_LEVEL, Uint8Array.of(level));
   }
 
+  /**
+   * Sends one encoded frame to the phone that listens to the audio characteristic, as the firmware's pusher does:
+   * each notification starts with the packet number (2 bytes, little-endian) and the fragment's index within the
+   * frame, and a frame longer than the MTU allows is split across several notifications.
+   */
+  sendAudio(frame: Uint8Array): void {
+    if (frame.length > MAX_FRAME_BYTES) throw new Error(`The firmware drops frames over ${MAX_FRAME_BYTES} bytes`);
+    const fragmentSize = this.mtu - NOTIFICATION_OVERHEAD;
+    for (let offset = 0, index = 0; offset < frame.length; offset += fragmentSize, index++) {
+      const id = this.nextPacketId;
+      this.nextPacketId = (id + 1) & 0xffff;
+      if (this.lossEvery !== null && id % this.lossEvery === this.lossEvery - 1) continue;
+      const fragment = frame.subarray(offset, offset + fragmentSize);
+      this.notify(OMI_AUDIO_SERVICE, AUDIO_DATA, Uint8Array.of(id & 0xff, id >> 8, index, ...fragment));
+    }
+  }
+
   /** The next read fails, as Android reads sometimes do with a generic GATT error (133). */
   failNextRead(): void {
     this.readWillFail = true;
@@ -90,7 +126,10 @@ export class FakeDevice {
   /** Turns on notifications for a characteristic that supports them. */
   subscribe(service: string, characteristic: string, onValue: Listener): () => void {
     this.requireConnection();
-    if (!(service === BATTERY_SERVICE && characteristic === BATTERY_LEVEL)) {
+    const notifies =
+      (service === BATTERY_SERVICE && characteristic === BATTERY_LEVEL) ||
+      (service === OMI_AUDIO_SERVICE && characteristic === AUDIO_DATA);
+    if (!notifies) {
       throw new Error(`The Device cannot notify characteristic ${characteristic} in service ${service}`);
     }
     const key = `${service}/${characteristic}`;
