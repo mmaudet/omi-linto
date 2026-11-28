@@ -4,7 +4,7 @@ An alternative to the official app of the Omi wearable, called the Device here. 
 
 The V1 spec is [issue #1](https://github.com/mmaudet/omi-linto/issues/1). The domain language is in [GLOSSARY.md](GLOSSARY.md) and the decisions are in [docs/adr](docs/adr).
 
-**Status:** Capture in the background on Android ([#8](https://github.com/mmaudet/omi-linto/issues/8)). On Android, the app finds the Device, pairs it, and shows its connection and battery level. While they are connected, it cuts the speech the Device hears into Conversations, without network or credentials. It goes on with the app closed and the screen off, connects again by itself when the Device comes back in range or Bluetooth turns back on, and finds the Device again when the app restarts.
+**Status:** Each Conversation's audio, kept and played back on Android ([#7](https://github.com/mmaudet/omi-linto/issues/7)). On Android, the app finds the Device, pairs it, and shows its connection and battery level. While they are connected, it cuts the speech the Device hears into Conversations, without network or credentials. It goes on with the app closed and the screen off, connects again by itself when the Device comes back in range or Bluetooth turns back on, and finds the Device again when the app restarts. Each closed Conversation keeps its audio as one MP4 file of the Device's Opus frames, which its screen plays back. The audio no Conversation covers is not kept.
 
 ## Requirements
 
@@ -50,28 +50,30 @@ JAVA_HOME=$(/usr/libexec/java_home -v 21) npx expo run:android
 6. Read the **Notifications** card, tap **Continue** and allow notifications. The notification shade shows **Capturing**, and stays so.
 7. With the app in the foreground, speak near the Device. The Conversations tab shows a Conversation **In progress**, whose duration grows.
 8. Stop speaking. Two minutes after the last speech, the Conversation shows **Pending**, with the duration of its speech. In Settings, a shorter silence closes the next Conversations sooner.
-9. Speak again, and tap **Close** on the Conversation in progress while you speak: it closes at once, and the speech that goes on starts a new Conversation.
-10. Stop speaking, then switch the Device off. It shows **Disconnected**, the notification **Device disconnected**, and the Conversation stays **In progress** until two minutes after the last speech, then shows **Pending**. Switch the Device on again: it connects by itself.
-11. Go back to the home screen, and walk away with the phone until the notification shows **Device disconnected**. Come back: it shows **Capturing** again, without opening the app.
-12. Switch the Device off. Turn Bluetooth off, then on again, from the quick settings, and lock the phone. A minute later, switch the Device on: the notification shows **Capturing** again, without opening the app.
-13. Lock the phone for 30 minutes near the Device, and speak now and then. Unlock it: the Conversations tab shows the Conversations of that time, each closed two minutes after its last speech.
-14. Force-stop omi-linto (Settings › Apps › omi-linto › Force stop) and open it again: the Device shows **Connected** without pairing it again.
-15. Go through the three tabs with the phone in dark theme, in French, at the largest font size, and with TalkBack on. The screens follow the theme and the language, the text grows without being cut off, TalkBack reads a label for every control, and it announces the connection status and the battery level when they change.
+9. Tap the Conversation. Its screen shows when it started, its duration and its state. Tap **Play**: its audio plays from its first words to its end, with silence where the Device sent none. **Back 10 seconds**, **Forward 10 seconds** and the position bar move playback, and at the end it goes back to the start.
+10. Speak again, and tap **Close** on the Conversation in progress while you speak: it closes at once, and the speech that goes on starts a new Conversation.
+11. Stop speaking, then switch the Device off. It shows **Disconnected**, the notification **Device disconnected**, and the Conversation stays **In progress** until two minutes after the last speech, then shows **Pending**. Switch the Device on again: it connects by itself.
+12. Go back to the home screen, and walk away with the phone until the notification shows **Device disconnected**. Come back: it shows **Capturing** again, without opening the app.
+13. Switch the Device off. Turn Bluetooth off, then on again, from the quick settings, and lock the phone. A minute later, switch the Device on: the notification shows **Capturing** again, without opening the app.
+14. Lock the phone for 30 minutes near the Device, and speak now and then. Unlock it: the Conversations tab shows the Conversations of that time, each closed two minutes after its last speech.
+15. Force-stop omi-linto (Settings › Apps › omi-linto › Force stop) and open it again: the Device shows **Connected** without pairing it again.
+16. Go through the three tabs and a Conversation's screen with the phone in dark theme, in French, at the largest font size, and with TalkBack on. The screens follow the theme and the language, the text grows without being cut off, TalkBack reads a label for every control, the player's included, and it announces the connection status and the battery level when they change.
 
-The app keeps its logs on the phone, as JSON lines. On a development build, read them with:
+The app keeps its logs on the phone, as JSON lines, and the audio of the Conversations in `files/audio`: one `.m4a` file for each closed Conversation, and the `.frames` file of the one in progress. On a development build, read them with:
 
 ```sh
 adb shell run-as io.github.mmaudet.omilinto cat files/logs/app.log
+adb shell run-as io.github.mmaudet.omilinto ls -l files/audio
 ```
 
 ## Layout
 
-- `src/engine`: the headless engine. The UI sends it commands and renders its observable state. It reaches the platform only through ports: the Device link (Bluetooth at the level of characteristics), the clock and timers, the logger, the database (SQLite), Opus decoding and voice activity (Silero VAD), notifications, and the background runtime that keeps Capture going while the app is closed.
-- `src/adapters`: the phone's side of the ports. Bluetooth goes through react-native-ble-plx ([ADR 0001](docs/adr/0001-react-native-instead-of-flutter.md)), the database through expo-sqlite.
+- `src/engine`: the headless engine. The UI sends it commands and renders its observable state. It reaches the platform only through ports: the Device link (Bluetooth at the level of characteristics), the clock and timers, the logger, the database (SQLite), the app's files, Opus decoding and voice activity (Silero VAD), notifications, and the background runtime that keeps Capture going while the app is closed. It writes each Conversation's MP4 file itself.
+- `src/adapters`: the phone's side of the ports. Bluetooth goes through react-native-ble-plx ([ADR 0001](docs/adr/0001-react-native-instead-of-flutter.md)), the database through expo-sqlite, the files through expo-file-system.
 - `modules/audio`: a local Expo module for Android. It decodes the Device's Opus frames with MediaCodec and runs Silero VAD with ONNX Runtime. Its model is the file the tests use ([models/README.md](modules/audio/models/README.md)).
 - `modules/background`: a local Expo module for Android. A foreground service of the connectedDevice type keeps the app running with the screen off, behind a persistent notification that shows whether the Device is connected. It also shows the notices and runs the engine's timers, which keep the phone awake while one is pending: React Native pauses JavaScript timers in the background.
-- `src/app` and `src/ui`: the screens, with Expo Router. Every string exists in English and French, following the phone's language. The screens follow the system's light or dark theme and font size, and label every control for screen readers.
-- `test`: the engine tests, their fakes and their Node adapters: libopus in WebAssembly, onnxruntime-node and node:sqlite. The fake Device sends real Opus frames of test speech ([fixtures/README.md](test/fixtures/README.md)).
+- `src/app` and `src/ui`: the screens, with Expo Router. Every string exists in English and French, following the phone's language. The screens follow the system's light or dark theme and font size, and label every control for screen readers. Audio plays through expo-audio.
+- `test`: the engine tests, their fakes and their Node adapters: libopus in WebAssembly, onnxruntime-node, node:sqlite and the file system, with mp4box.js to read the audio files back. The fake Device sends real Opus frames of test speech ([fixtures/README.md](test/fixtures/README.md)).
 
 The app name, the Android package `io.github.mmaudet.omilinto` and the `omilinto` scheme are provisional, until [#2](https://github.com/mmaudet/omi-linto/issues/2) settles them.
 

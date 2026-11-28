@@ -1,3 +1,4 @@
+import { createConversationAudio, type AudioFrame } from './conversation-audio';
 import type { EnginePorts } from './engine';
 import { reasonOf } from './errors';
 import { createQueue } from './queue';
@@ -22,6 +23,7 @@ type ConversationRow = {
   started_at: number;
   ended_at: number | null;
   state: string;
+  audio: string | null;
 };
 
 /** The state a row holds, which this version of the app must know. */
@@ -40,10 +42,12 @@ function stateOf(row: ConversationRow): ConversationState {
  * once the silence after its last speech has lasted `silenceDuration()`. Times are milliseconds since the Unix epoch.
  */
 export function createConversations(
-  { database, timers, clock, logger }: EnginePorts,
+  ports: EnginePorts,
   store: Store<readonly Conversation[]>,
   silenceDuration: () => number,
 ) {
+  const { database, files, timers, clock, logger } = ports;
+  const audio = createConversationAudio(ports);
   let current: ConversationInProgress | null = null;
   let speaking = false;
   /** How far Capture has received the audio. */
@@ -85,7 +89,8 @@ export function createConversations(
       [startedAt, 'inProgress' satisfies ConversationState],
     );
     if (!row) throw new Error('The database did not return the new Conversation');
-    const conversation: Conversation = { id: row.id, startedAt, durationMs: 0, state: 'inProgress' };
+    audio.open(row.id, startedAt);
+    const conversation: Conversation = { id: row.id, startedAt, durationMs: 0, state: 'inProgress', audioUri: null };
     store.update((conversations) => [conversation, ...conversations]);
     current = {
       id: row.id,
@@ -97,20 +102,31 @@ export function createConversations(
     logger.write({ level: 'info', event: 'conversation.started', details: { id: row.id } });
   }
 
+  /** Keeps in the database that the Conversation `id` closed at `endedAt`, with its audio file if it has one. */
+  function saveClosed(id: number, endedAt: number, audioFile: string | null) {
+    return database.run('UPDATE conversations SET ended_at = ?, state = ?, audio = ? WHERE id = ?', [
+      endedAt,
+      'pending' satisfies ConversationState,
+      audioFile,
+      id,
+    ]);
+  }
+
   async function close(endedAt: number, reason: 'silence' | 'user') {
     if (!current) return;
     const { id, startedAt } = current;
-    await database.run('UPDATE conversations SET ended_at = ?, state = ? WHERE id = ?', [
-      endedAt,
-      'pending' satisfies ConversationState,
-      id,
-    ]);
+    const audioFile = await audio.close(endedAt);
+    await saveClosed(id, endedAt, audioFile);
     stopWaitingForSilence(current);
     current.stopCounting();
     current = null;
     previousEnd = endedAt;
-    update(id, { durationMs: endedAt - startedAt, state: 'pending' });
+    update(id, { durationMs: endedAt - startedAt, state: 'pending', audioUri: uriOf(audioFile) });
     logger.write({ level: 'info', event: 'conversation.closed', details: { id, reason } });
+  }
+
+  function uriOf(audioFile: string | null): string | null {
+    return audioFile === null ? null : files.uri(audioFile);
   }
 
   /** Where the Conversation in progress ends if it closes now: at its last speech, or here if someone is speaking. */
@@ -126,7 +142,9 @@ export function createConversations(
   /** The speech in the Conversation in progress ended at `at`: its silence starts there. */
   async function endSpeech(conversation: ConversationInProgress, at: number) {
     conversation.lastSpeechEnd = at;
-    // Where the Conversation ends if the app stops before it closes.
+    // Its audio up to there first, then where it ends if the app stops before it closes: the audio file built then
+    // holds all of it.
+    await audio.keep(at);
     await database.run('UPDATE conversations SET ended_at = ? WHERE id = ?', [at, conversation.id]);
     await closeAfterSilence();
   }
@@ -149,15 +167,23 @@ export function createConversations(
   }
 
   return {
-    /** Lists the Conversations kept, after closing the one that was in progress when the app stopped. */
+    /**
+     * Lists the Conversations kept, after closing the one that was in progress when the app stopped: it ends where
+     * its last speech ended, with its audio up to there.
+     */
     load: () =>
       serially(async () => {
-        await database.run(
-          'UPDATE conversations SET state = ?, ended_at = COALESCE(ended_at, started_at) WHERE state = ?',
-          ['pending' satisfies ConversationState, 'inProgress' satisfies ConversationState],
+        const unfinished = await database.all<Pick<ConversationRow, 'id' | 'started_at' | 'ended_at'>>(
+          'SELECT id, started_at, ended_at FROM conversations WHERE state = ?',
+          ['inProgress' satisfies ConversationState],
         );
+        for (const row of unfinished) {
+          const endedAt = row.ended_at ?? row.started_at;
+          const audioFile = await audio.finish(row.id, endedAt - row.started_at);
+          await saveClosed(row.id, endedAt, audioFile);
+        }
         const rows = await database.all<ConversationRow>(
-          'SELECT id, started_at, ended_at, state FROM conversations ORDER BY started_at DESC, id DESC',
+          'SELECT id, started_at, ended_at, state, audio FROM conversations ORDER BY started_at DESC, id DESC',
         );
         store.update(() =>
           rows.map((row) => ({
@@ -165,6 +191,7 @@ export function createConversations(
             startedAt: row.started_at,
             durationMs: (row.ended_at ?? row.started_at) - row.started_at,
             state: stateOf(row),
+            audioUri: uriOf(row.audio),
           })),
         );
       }),
@@ -181,6 +208,8 @@ export function createConversations(
           return;
         }
         stopWaitingForSilence(current);
+        // The silence since its last speech is part of the Conversation.
+        await audio.keep(at);
       }),
 
     speechEnded: (at: number) =>
@@ -189,10 +218,11 @@ export function createConversations(
         if (current) await endSpeech(current, at);
       }),
 
-    /** Capture has received the audio up to `until`. */
-    heard: (until: number) =>
+    /** Capture received this frame of the audio. */
+    heard: (frame: AudioFrame) =>
       serially(() => {
-        heardUntil = until;
+        heardUntil = frame.end;
+        audio.heard(frame);
       }),
 
     /**

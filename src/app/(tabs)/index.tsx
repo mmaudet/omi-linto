@@ -1,7 +1,13 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { useRouter } from 'expo-router';
+import { Pressable, StyleSheet, View } from 'react-native';
+
 import type { Conversation, EngineCommands } from '@/engine';
 import { Body, Button, Card, Heading, Screen } from '@/ui/components';
+import { durationAndState } from '@/ui/duration-and-state';
 import { useEngine, useEngineState } from '@/ui/engine';
 import { useDateTimeFormatter, useStrings, type Strings } from '@/ui/strings';
+import { usePalette } from '@/ui/theme';
 
 export default function ConversationsScreen() {
   const { conversations } = useEngineState();
@@ -37,18 +43,30 @@ interface Props {
   readonly formatDateTime: (ms: number) => string;
 }
 
-/** One Conversation: when it started, how long it lasts, and where it stands. The one in progress can be closed. */
+/**
+ * One Conversation: when it started, how long it lasts and where it stands. Tapping it opens its screen; the one in
+ * progress can also be closed.
+ */
 function ConversationCard({ conversation, commands, strings, formatDateTime }: Props) {
-  const state = strings.conversations.state[conversation.state];
+  const router = useRouter();
+  const palette = usePalette();
+  const startedAt = formatDateTime(conversation.startedAt);
+  const details = durationAndState(conversation, strings);
   return (
     <Card>
-      <Body>{formatDateTime(conversation.startedAt)}</Body>
-      <Body
-        muted
-        accessibilityLabel={strings.conversations.summaryLabel(strings.duration.long(conversation.durationMs), state)}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={strings.conversations.openLabel(startedAt, details.label)}
+        accessibilityHint={strings.conversations.openHint}
+        onPress={() => router.push(`/conversation/${conversation.id}`)}
+        style={({ pressed }) => [styles.open, { opacity: pressed ? 0.8 : 1 }]}
       >
-        {strings.conversations.summary(strings.duration.short(conversation.durationMs), state)}
-      </Body>
+        <View style={styles.openText}>
+          <Body>{startedAt}</Body>
+          <Body muted>{details.text}</Body>
+        </View>
+        <Ionicons name="chevron-forward" size={24} color={palette.mutedText} />
+      </Pressable>
       {conversation.state === 'inProgress' && (
         <Button
           label={strings.conversations.close}
@@ -59,3 +77,16 @@ function ConversationCard({ conversation, commands, strings, formatDateTime }: P
     </Card>
   );
 }
+
+const styles = StyleSheet.create({
+  open: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  openText: {
+    flex: 1,
+    gap: 8,
+  },
+});

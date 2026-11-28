@@ -76,14 +76,16 @@ export function createCapture(
           times.redate(decoded, arrivedAt - samples.length / SAMPLES_PER_MS);
           logger.write({ level: 'info', event: 'capture.redated', details: { driftMs: Math.round(drift) } });
         }
+        const start = times.timeOf(decoded);
         frames += 1;
         decoded += samples.length;
+        // The frame first: the speech found in it may open a Conversation that starts before it.
+        await conversations.heard({ opus: frame, start, end: times.timeOf(decoded) });
         for (const event of await detector.push(samples)) {
           const at = times.timeOf(event.sample);
           if (event.kind === 'start') await conversations.speechStarted(at);
           else await conversations.speechEnded(at);
         }
-        await conversations.heard(times.timeOf(decoded));
       }
 
       /** Frames that fail could fill the log: the first failure says why, the end of Capture how many there were. */

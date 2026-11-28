@@ -7,6 +7,7 @@ import { createConversations } from './conversations';
 import { migrate, type Database } from './database';
 import { createDeviceController, initialDeviceState } from './device';
 import type { DeviceLink } from './device-link';
+import type { Files } from './files';
 import type { Logger } from './logger';
 import type { Notifications } from './notifications';
 import type { OpusDecoder } from './opus';
@@ -22,6 +23,7 @@ export interface EnginePorts {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly database: Database;
+  readonly files: Files;
   readonly opusDecoder: OpusDecoder;
   readonly voiceActivity: VoiceActivity;
   readonly notifications: Notifications;

@@ -1,0 +1,39 @@
+import { useLocalSearchParams } from 'expo-router';
+
+import { AudioPlayer } from '@/ui/audio-player';
+import { Body, Heading, Screen } from '@/ui/components';
+import { durationAndState } from '@/ui/duration-and-state';
+import { useEngineState } from '@/ui/engine';
+import { useDateTimeFormatter, useStrings } from '@/ui/strings';
+
+/** A Conversation: when it started, how long it lasts, where it stands, and its audio once it is closed. */
+export default function ConversationScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { conversations } = useEngineState();
+  const strings = useStrings();
+  const formatDateTime = useDateTimeFormatter();
+  const conversation = conversations.find((candidate) => String(candidate.id) === id);
+  if (!conversation) {
+    return (
+      <Screen>
+        <Body>{strings.conversation.missing}</Body>
+      </Screen>
+    );
+  }
+  const details = durationAndState(conversation, strings);
+  return (
+    <Screen>
+      <Heading>{formatDateTime(conversation.startedAt)}</Heading>
+      <Body muted accessibilityLabel={details.label}>
+        {details.text}
+      </Body>
+      {conversation.audioUri ? (
+        <AudioPlayer uri={conversation.audioUri} />
+      ) : (
+        <Body muted>
+          {conversation.state === 'inProgress' ? strings.conversation.audioOnceClosed : strings.conversation.noAudio}
+        </Body>
+      )}
+    </Screen>
+  );
+}

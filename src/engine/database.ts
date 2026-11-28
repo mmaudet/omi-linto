@@ -21,6 +21,10 @@ const MIGRATIONS: readonly (readonly string[])[] = [
     )`,
     'CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
   ],
+  [
+    // Each Conversation's audio file, by its name in the app's files: null while it is in progress, or if it has none.
+    'ALTER TABLE conversations ADD COLUMN audio TEXT',
+  ],
 ];
 
 /** Brings the database to the current schema, each migration in a transaction of its own. */

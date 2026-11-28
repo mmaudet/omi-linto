@@ -54,6 +54,8 @@ export interface Conversation {
   /** From its first speech to its last. While it is in progress: how long it has lasted so far, in whole seconds. */
   readonly durationMs: number;
   readonly state: ConversationState;
+  /** Where the UI finds its audio, to play it: null while it is in progress, or if its audio could not be kept. */
+  readonly audioUri: string | null;
 }
 
 export interface Settings {

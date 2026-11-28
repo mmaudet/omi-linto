@@ -19,6 +19,15 @@ function formatDuration(ms: number, unitName: (value: number, unit: TimeUnit) =>
   return kept.map(([value, unit]) => `${value} ${unitName(value, unit)}`).join(' ');
 }
 
+/** A position in audio as players show it, such as "1:05" or "1:02:05". */
+function formatClock(ms: number): string {
+  const total = Math.floor(ms / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, '0');
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`;
+}
+
 const SYMBOLS: Record<TimeUnit, string> = { hour: 'h', minute: 'min', second: 's' };
 
 /** Every string the user reads or hears. French is typed against English, so neither can miss a key. */
@@ -35,14 +44,32 @@ const en = {
       inProgress: 'In progress',
       pending: 'Pending',
     },
-    summary: (length: string, state: string) => `${length} · ${state}`,
-    summaryLabel: (length: string, state: string) => `${length}, ${state}`,
+    durationAndState: (length: string, state: string) => `${length} · ${state}`,
+    durationAndStateLabel: (length: string, state: string) => `${length}, ${state}`,
     close: 'Close',
     closeLabel: 'Close the Conversation in progress',
+    openLabel: (startedAt: string, durationAndState: string) => `${startedAt}, ${durationAndState}`,
+    openHint: 'Opens the Conversation and its audio',
+  },
+  conversation: {
+    title: 'Conversation',
+    missing: 'This Conversation no longer exists.',
+    audioOnceClosed: 'Its audio can be played once the Conversation is closed.',
+    noAudio: 'This Conversation has no audio.',
+  },
+  player: {
+    play: 'Play',
+    pause: 'Pause',
+    back: 'Back 10 seconds',
+    forward: 'Forward 10 seconds',
+    position: 'Position',
+    time: (elapsed: string, total: string) => `${elapsed} / ${total}`,
+    timeLabel: (elapsed: string, total: string) => `${elapsed} of ${total}`,
   },
   duration: {
     short: (ms: number) => formatDuration(ms, (_, unit) => SYMBOLS[unit]),
     long: (ms: number) => formatDuration(ms, (value, unit) => (value === 1 ? unit : `${unit}s`)),
+    clock: formatClock,
   },
   device: {
     checking: 'Checking Bluetooth…',
@@ -116,16 +143,34 @@ const fr: Strings = {
       inProgress: 'En cours',
       pending: 'En attente',
     },
-    summary: (length: string, state: string) => `${length} · ${state}`,
-    summaryLabel: (length: string, state: string) => `${length}, ${state}`,
+    durationAndState: (length: string, state: string) => `${length} · ${state}`,
+    durationAndStateLabel: (length: string, state: string) => `${length}, ${state}`,
     close: 'Terminer',
     closeLabel: 'Terminer la conversation en cours',
+    openLabel: (startedAt: string, durationAndState: string) => `${startedAt}, ${durationAndState}`,
+    openHint: 'Ouvre la conversation et son audio',
+  },
+  conversation: {
+    title: 'Conversation',
+    missing: 'Cette conversation n’existe plus.',
+    audioOnceClosed: 'Son audio pourra être écouté une fois la conversation terminée.',
+    noAudio: 'Cette conversation n’a pas d’audio.',
+  },
+  player: {
+    play: 'Lire',
+    pause: 'Pause',
+    back: 'Reculer de 10 secondes',
+    forward: 'Avancer de 10 secondes',
+    position: 'Position',
+    time: (elapsed: string, total: string) => `${elapsed} / ${total}`,
+    timeLabel: (elapsed: string, total: string) => `${elapsed} sur ${total}`,
   },
   duration: {
     short: (ms: number) => formatDuration(ms, (_, unit) => SYMBOLS[unit]),
     // In French, 0 and 1 take the singular.
     long: (ms: number) =>
       formatDuration(ms, (value, unit) => (value < 2 ? FRENCH_UNITS[unit] : `${FRENCH_UNITS[unit]}s`)),
+    clock: formatClock,
   },
   device: {
     checking: 'Vérification du Bluetooth…',

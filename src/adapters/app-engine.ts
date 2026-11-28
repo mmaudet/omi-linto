@@ -7,6 +7,7 @@ import { androidNotifications } from './android-notifications';
 import { mediaCodecOpusDecoder, onnxVoiceActivity } from './audio-module';
 import { createBlePlxDeviceLink } from './ble-plx-device-link';
 import { captureService } from './capture-service';
+import { createExpoFiles } from './expo-files';
 import { createExpoSqliteDatabase } from './expo-sqlite-database';
 import { createFileLogger } from './file-logger';
 import { systemClock } from './system-clock';
@@ -27,6 +28,7 @@ export function appEngine(): Engine {
       clock: systemClock,
       logger,
       database: createExpoSqliteDatabase(),
+      files: createExpoFiles(),
       opusDecoder: mediaCodecOpusDecoder,
       voiceActivity: onnxVoiceActivity,
       notifications: androidNotifications,

@@ -3,14 +3,20 @@ import { describe, expect, it } from 'vitest';
 import { SPEECH_END_MS, SPEECH_START_MS, durationOf, excerpt, silence, speech } from './fakes/audio';
 import { around, createTestEngine, scanAndPair } from './harness';
 
-/** The Conversation of the speech fixture, closed, when Capture began to receive the fixture at `captureStart`. */
-function closedSpeechConversation(captureStart: number) {
+/** A closed Conversation with its audio, which started at `startedAt` and lasted `durationMs`, as Capture can tell. */
+function closedConversation(startedAt: number, durationMs: number) {
   return {
     id: expect.any(Number),
-    startedAt: around(captureStart + SPEECH_START_MS),
-    durationMs: around(SPEECH_END_MS - SPEECH_START_MS),
+    startedAt: around(startedAt),
+    durationMs: around(durationMs),
     state: 'pending',
+    audioUri: expect.any(String),
   };
+}
+
+/** The Conversation of the speech fixture, closed, when Capture began to receive the fixture at `captureStart`. */
+function closedSpeechConversation(captureStart: number) {
+  return closedConversation(captureStart + SPEECH_START_MS, SPEECH_END_MS - SPEECH_START_MS);
 }
 
 describe('Capture', () => {
@@ -159,12 +165,7 @@ describe('Capture', () => {
 
     expect(engine.getState().conversations).toEqual([
       expect.objectContaining({ startedAt: around(captureStart + 1_800), state: 'inProgress' }),
-      {
-        id: expect.any(Number),
-        startedAt: around(captureStart + SPEECH_START_MS),
-        durationMs: around(1_800 - SPEECH_START_MS),
-        state: 'pending',
-      },
+      closedConversation(captureStart + SPEECH_START_MS, 1_800 - SPEECH_START_MS),
     ]);
   });
 
@@ -228,12 +229,7 @@ describe('Capture', () => {
     await play(device, [...excerpt(speech, closedAt, durationOf(speech)), ...silence(10_000)]);
 
     expect(engine.getState().conversations).toEqual([
-      {
-        id: expect.any(Number),
-        startedAt: around(captureStart + SPEECH_START_MS),
-        durationMs: around(closedAt - SPEECH_START_MS),
-        state: 'pending',
-      },
+      closedConversation(captureStart + SPEECH_START_MS, closedAt - SPEECH_START_MS),
     ]);
   });
 
@@ -288,12 +284,10 @@ describe('Capture', () => {
     await play(device, [...speech, ...silence(125_000)]);
 
     expect(engine.getState().conversations).toEqual([
-      {
-        id: expect.any(Number),
-        startedAt: around(captureStart + SPEECH_START_MS),
-        durationMs: around(durationOf(firstSpan) + 60_000 + SPEECH_END_MS - SPEECH_START_MS),
-        state: 'pending',
-      },
+      closedConversation(
+        captureStart + SPEECH_START_MS,
+        durationOf(firstSpan) + 60_000 + SPEECH_END_MS - SPEECH_START_MS,
+      ),
     ]);
   });
 
@@ -386,7 +380,7 @@ describe('Capture', () => {
     await scanAndPair(before.engine, device);
     await before.play(device, [...speech, ...silence(125_000)]);
 
-    const after = await createTestEngine({ database: before.database });
+    const after = await createTestEngine({ database: before.database, files: before.files });
 
     expect(after.engine.getState().conversations).toEqual(before.engine.getState().conversations);
   });
@@ -398,7 +392,7 @@ describe('Capture', () => {
     const captureStart = before.timers.now();
     await before.play(device, [...speech, ...silence(5_000)]);
 
-    const after = await createTestEngine({ database: before.database });
+    const after = await createTestEngine({ database: before.database, files: before.files });
 
     expect(after.engine.getState().conversations).toEqual([closedSpeechConversation(captureStart)]);
   });

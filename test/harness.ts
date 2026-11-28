@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect } from 'vitest';
 
 import { createEngine, type Engine } from '../src/engine';
+import { NodeFiles } from './adapters/node-files';
 import { createNodeSqliteDatabase } from './adapters/node-sqlite-database';
 import { createOnnxVoiceActivity } from './adapters/onnx-voice-activity';
 import { PendingWork } from './adapters/pending-work';
@@ -22,6 +23,8 @@ export interface TestEngineOptions {
   readonly notificationAccess?: FakeAccess;
   /** The app's database as an earlier run left it, to start the engine again after the app stopped. */
   readonly database?: DatabaseSync;
+  /** The app's files as an earlier run left them, to start the engine again after the app stopped. */
+  readonly files?: NodeFiles;
   /** The phone's Bluetooth, with the Devices around it, to start the app again on the same phone. */
   readonly bluetooth?: FakeBluetooth;
   /** The phone's notifications, with their permission, to start the app again on the same phone. */
@@ -43,6 +46,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
   const logs = new MemoryLogger();
   const work = new PendingWork();
   const database = options.database ?? new DatabaseSync(':memory:');
+  const files = options.files ?? new NodeFiles();
   const notifications = options.notifications ?? new FakeNotifications(options.notificationAccess ?? 'granted');
   // Android's foreground service ends with the app's process: each start finds none running.
   const background = new FakeBackgroundRuntime(notifications.permission);
@@ -52,6 +56,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
     clock: timers,
     logger: logs,
     database: createNodeSqliteDatabase(database),
+    files,
     opusDecoder: await createWasmOpusDecoder(),
     voiceActivity: await createOnnxVoiceActivity(work),
     notifications,
@@ -78,14 +83,14 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
 
   /**
    * The user force-stops the app and opens it again: Android ends the app's connections without telling it, and a
-   * new engine starts on the same phone, with the same database, where the clock stood.
+   * new engine starts on the same phone, with the same database and files, where the clock stood.
    */
   function restart(): Promise<TestEngine> {
     bluetooth.appStopped();
-    return createTestEngine({ ...options, database, bluetooth, notifications, startAt: timers.now() });
+    return createTestEngine({ ...options, database, files, bluetooth, notifications, startAt: timers.now() });
   }
 
-  return { engine, bluetooth, timers, logs, database, notifications, background, play, catchUp, restart };
+  return { engine, bluetooth, timers, logs, database, files, notifications, background, play, catchUp, restart };
 }
 
 export interface TestEngine {
@@ -96,6 +101,7 @@ export interface TestEngine {
   readonly notifications: FakeNotifications;
   readonly background: FakeBackgroundRuntime;
   readonly database: DatabaseSync;
+  readonly files: NodeFiles;
   play(device: FakeDevice, frames: OpusFrames): Promise<void>;
   catchUp(): Promise<void>;
   restart(): Promise<TestEngine>;
