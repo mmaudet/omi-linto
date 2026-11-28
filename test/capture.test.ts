@@ -40,6 +40,53 @@ describe('Capture', () => {
     ]);
   });
 
+  it('goes on counting the silence of the Conversation in progress while the Device sends no audio', async () => {
+    const { engine, bluetooth, timers, play, catchUp } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    await play(device, [...speech, ...silence(10_000)]);
+
+    // The Device puts its microphone to sleep after 10 s of silence, and sends no audio until it hears sound again.
+    timers.advance(30_000);
+    await catchUp();
+
+    // 18.96 s of audio, whose speech starts at 0.51 s, then 30 s without audio: 48.45 s so far.
+    expect(engine.getState().conversations).toEqual([
+      expect.objectContaining({ durationMs: 48_000, state: 'inProgress' }),
+    ]);
+  });
+
+  it('dates by the clock the speech that follows a silence in which the Device sent no audio', async () => {
+    const { engine, bluetooth, timers, play, catchUp } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    await engine.commands.setSilenceDuration(30_000);
+    await play(device, [...speech, ...silence(10_000)]);
+    timers.advance(60_000);
+    await catchUp();
+    const resumedAt = timers.now();
+
+    await play(device, speech);
+
+    expect(engine.getState().conversations).toEqual([
+      expect.objectContaining({ startedAt: around(resumedAt + SPEECH_START_MS), state: 'inProgress' }),
+      expect.objectContaining({ state: 'pending' }),
+    ]);
+  });
+
+  it('logs as information when it dates the audio by the clock again, since the Device pauses in every silence', async () => {
+    const { engine, bluetooth, timers, logs, play, catchUp } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    await play(device, silence(1_000));
+    timers.advance(60_000);
+    await catchUp();
+
+    await play(device, silence(1_000));
+
+    expect(logs.entries).toContainEqual({ level: 'info', event: 'capture.redated', details: { driftMs: 60_000 } });
+  });
+
   it('closes the Conversation 120 seconds after its last speech, which ends it', async () => {
     const { engine, bluetooth, timers, play } = await createTestEngine();
     const device = bluetooth.addDevice();

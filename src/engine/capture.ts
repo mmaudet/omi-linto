@@ -24,8 +24,10 @@ interface Anchor {
 
 /**
  * When the Device captured each sample of the audio. Counting samples from the moment the audio began to come keeps
- * the times exact; but audio lost on the way, such as notifications the phone missed or frames the Device dropped,
- * leaves every later time early, until `redate` dates the audio by the clock again.
+ * the times exact; but audio that never comes leaves every later time early, until `redate` dates the audio by the
+ * clock again. The Device sends no audio in silences: its firmware puts the microphone to sleep after 10 s of silence
+ * (CONFIG_OMI_VAD_HOLD_MS in its omi.conf) and wakes it on sound. Audio is also lost when the phone misses
+ * notifications or the Device drops frames.
  */
 function createAudioClock(start: number) {
   const anchors: Anchor[] = [];
@@ -72,7 +74,7 @@ export function createCapture(
         const drift = arrivedAt - times.timeOf(decoded + samples.length);
         if (Math.abs(drift) > MAX_DRIFT_MS) {
           times.redate(decoded, arrivedAt - samples.length / SAMPLES_PER_MS);
-          logger.write({ level: 'warn', event: 'capture.redated', details: { driftMs: Math.round(drift) } });
+          logger.write({ level: 'info', event: 'capture.redated', details: { driftMs: Math.round(drift) } });
         }
         frames += 1;
         decoded += samples.length;

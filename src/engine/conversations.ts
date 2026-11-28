@@ -12,6 +12,8 @@ interface ConversationInProgress {
   lastSpeechEnd: number | null;
   /** Cancels the close that waits for the silence to last; null while someone speaks. */
   cancelClose: (() => void) | null;
+  /** Stops counting how long it has lasted. */
+  stopCounting: () => void;
 }
 
 // A type rather than an interface, so that it fits the database port's row type.
@@ -57,6 +59,24 @@ export function createConversations(
     );
   }
 
+  /**
+   * Shows, each second, how long the Conversation in progress has lasted so far, by the clock: the Device sends no
+   * audio while it hears silence. Returns the function that stops counting.
+   */
+  function countDuration(id: number, startedAt: number): () => void {
+    let cancel = () => {};
+    function count() {
+      const lasted = Math.max(0, clock.now() - startedAt);
+      const durationMs = lasted - (lasted % 1000);
+      if (store.get().find((conversation) => conversation.id === id)?.durationMs !== durationMs) {
+        update(id, { durationMs });
+      }
+      cancel = timers.after(1000 - (lasted % 1000), count);
+    }
+    count();
+    return () => cancel();
+  }
+
   async function open(speechStart: number) {
     // Speech that went on when the user closed the previous Conversation is found again a little after it began.
     const startedAt = Math.max(speechStart, previousEnd);
@@ -65,9 +85,15 @@ export function createConversations(
       [startedAt, 'inProgress' satisfies ConversationState],
     );
     if (!row) throw new Error('The database did not return the new Conversation');
-    current = { id: row.id, startedAt, lastSpeechEnd: null, cancelClose: null };
     const conversation: Conversation = { id: row.id, startedAt, durationMs: 0, state: 'inProgress' };
     store.update((conversations) => [conversation, ...conversations]);
+    current = {
+      id: row.id,
+      startedAt,
+      lastSpeechEnd: null,
+      cancelClose: null,
+      stopCounting: countDuration(row.id, startedAt),
+    };
     logger.write({ level: 'info', event: 'conversation.started', details: { id: row.id } });
   }
 
@@ -80,6 +106,7 @@ export function createConversations(
       id,
     ]);
     stopWaitingForSilence(current);
+    current.stopCounting();
     current = null;
     previousEnd = endedAt;
     update(id, { durationMs: endedAt - startedAt, state: 'pending' });
@@ -158,16 +185,10 @@ export function createConversations(
         if (current) await endSpeech(current, at);
       }),
 
-    /** Capture has received the audio up to `until`: the Conversation in progress has lasted that long so far. */
+    /** Capture has received the audio up to `until`. */
     heard: (until: number) =>
       serially(() => {
         heardUntil = until;
-        if (!current) return;
-        const { id, startedAt } = current;
-        const durationMs = Math.floor((until - startedAt) / 1000) * 1000;
-        if (store.get().find((conversation) => conversation.id === id)?.durationMs !== durationMs) {
-          update(id, { durationMs });
-        }
       }),
 
     /**
