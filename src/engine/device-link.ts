@@ -22,10 +22,20 @@ export interface DeviceLink {
   /** Calls `onChange` with the phone's Bluetooth status, then again at each change. */
   watchStatus(onChange: (status: BluetoothStatus) => void): Unsubscribe;
   /**
-   * Scans until the returned function is called. `onError` runs at most once, when the scan stops on its own.
-   * Neither callback runs before `startScan` has returned.
+   * Scans for every peripheral until the returned function is called; Android pauses the scan while the screen is
+   * off. `onError` runs at most once, when the scan stops on its own. Neither callback runs before `startScan` has
+   * returned. The app runs one scan at a time, this one or `scanForService`.
    */
   startScan(onAdvertisement: (advertisement: Advertisement) => void, onError: (error: Error) => void): Unsubscribe;
+  /**
+   * Scans for the peripherals that advertise `service`, as `startScan` does, but with the screen off too, and sparing
+   * the battery: it hears them later, and it can run for hours.
+   */
+  scanForService(
+    service: string,
+    onAdvertisement: (advertisement: Advertisement) => void,
+    onError: (error: Error) => void,
+  ): Unsubscribe;
   /**
    * Connects and discovers the peripheral's services; rejects when the peripheral cannot be reached.
    * `onDisconnected` runs once if the connection is lost afterwards.
@@ -35,6 +45,8 @@ export interface DeviceLink {
    * Connects to the peripheral as soon as it is in range, however long that takes: the phone's Bluetooth waits for
    * it, and the app need not run anything meanwhile. The connection rejects when Bluetooth turns off.
    * `onDisconnected` runs once if the connection is lost afterwards.
+   * The phone must have heard the peripheral advertise since its Bluetooth last turned on: Android learns there that
+   * the address is a random one, as the Device's is. Otherwise it waits under a public address, and never connects.
    */
   connectWhenInRange(id: string, onDisconnected: () => void): PendingConnection;
 }

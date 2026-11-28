@@ -22,8 +22,17 @@ interface Link {
 /** A connection that the phone's Bluetooth waits to make, until its Device advertises. */
 interface Wait {
   readonly id: string;
+  /** Whether the phone knew the Device's address when the app asked (see `knownAddresses`). */
+  readonly addressKnown: boolean;
   connect(device: FakeDevice): void;
   fail(error: Error): void;
+}
+
+/** A scan the app runs: it hears the peripherals that advertise when it starts, then each one that starts later. */
+interface Scan {
+  /** The service whose peripherals it hears; null when it hears them all. */
+  readonly service: string | null;
+  readonly onAdvertisement: (advertisement: Advertisement) => void;
 }
 
 /**
@@ -35,19 +44,30 @@ export class FakeBluetooth implements DeviceLink {
   readonly permission: FakePermission;
   private readonly peripherals: Peripheral[] = [];
   private status: 'on' | 'off' = 'on';
+  private screen: 'on' | 'off' = 'on';
   private readonly statusWatchers = new Set<(status: BluetoothStatus) => void>();
   private scanWillFail = false;
+  /** The app's scan; the app runs one at a time, as react-native-ble-plx allows. */
+  private scan: Scan | null = null;
   private waits: Wait[] = [];
   /** The app's connections, which end with its process. */
   private readonly links = new Set<Link>();
+  /**
+   * The peripherals whose address the phone's Bluetooth knows. The Device has a random static address: the phone
+   * learns its type when a scan hears the Device, and forgets it when Bluetooth turns off. It then looks for the
+   * address as a public one, so a connection that it waits to make to the Device never happens.
+   */
+  private readonly knownAddresses = new Set<string>();
 
   constructor(options: { access?: FakeAccess } = {}) {
     this.permission = new FakePermission(options.access ?? 'granted');
   }
 
-  /** The user turns Bluetooth off in the phone's quick settings, which drops every connection. */
+  /** The user turns Bluetooth off in the quick settings: it drops every connection and ends the app's scan. */
   turnOff(): void {
     this.status = 'off';
+    this.scan = null;
+    this.knownAddresses.clear();
     for (const device of this.devices()) device.linkLost();
     this.notifyStatus();
     queueMicrotask(() => this.makeWaitedConnections());
@@ -58,14 +78,25 @@ export class FakeBluetooth implements DeviceLink {
     this.notifyStatus();
   }
 
+  /** The phone's screen turns off: Android pauses the scans that hear every peripheral, not those for a service. */
+  screenOff(): void {
+    this.screen = 'off';
+  }
+
   /**
    * The app's process ends, as when the user force-stops it: Android ends its connections and its waits, and
    * forgets its status watchers, without telling it anything. The Devices it was connected to advertise again.
    */
   appStopped(): void {
     this.statusWatchers.clear();
+    this.scan = null;
     this.waits = [];
     for (const link of [...this.links]) link.close();
+  }
+
+  /** Whether the app has the phone scan, which costs battery. */
+  get scanRunning(): boolean {
+    return this.scan !== null;
   }
 
   /** Android refuses the next scan, as it does when an app starts too many scans in a short time. */
@@ -74,7 +105,7 @@ export class FakeBluetooth implements DeviceLink {
   }
 
   addDevice(options?: FakeDeviceOptions): FakeDevice {
-    const device = new FakeDevice(options, () => this.makeWaitedConnections());
+    const device = new FakeDevice(options, () => this.onAdvertising());
     this.peripherals.push(device);
     return device;
   }
@@ -107,23 +138,15 @@ export class FakeBluetooth implements DeviceLink {
   }
 
   startScan(onAdvertisement: (advertisement: Advertisement) => void, onError: (error: Error) => void): Unsubscribe {
-    let scanning = true;
-    const failure = this.scanFailure();
-    this.scanWillFail = false;
-    queueMicrotask(() => {
-      if (!scanning) return;
-      if (failure) {
-        onError(new Error(failure));
-        return;
-      }
-      for (const peripheral of this.peripherals) {
-        const advertisement = peripheral.advertisement();
-        if (scanning && this.status === 'on' && advertisement) onAdvertisement(advertisement);
-      }
-    });
-    return () => {
-      scanning = false;
-    };
+    return this.runScan({ service: null, onAdvertisement }, onError);
+  }
+
+  scanForService(
+    service: string,
+    onAdvertisement: (advertisement: Advertisement) => void,
+    onError: (error: Error) => void,
+  ): Unsubscribe {
+    return this.runScan({ service, onAdvertisement }, onError);
   }
 
   async connect(id: string, onDisconnected: () => void): Promise<LinkConnection> {
@@ -131,6 +154,7 @@ export class FakeBluetooth implements DeviceLink {
     if (!this.permission.granted) throw new Error('The app is not allowed to connect');
     const device = this.devices().find((candidate) => candidate.id === id);
     if (!device || this.status === 'off') throw new Error(`No peripheral ${id} in range`);
+    if (!this.knownAddresses.has(id)) throw new Error(`Connection to ${id} timed out`);
     return this.open(device, onDisconnected).connection;
   }
 
@@ -142,6 +166,7 @@ export class FakeBluetooth implements DeviceLink {
     });
     const wait: Wait = {
       id,
+      addressKnown: this.knownAddresses.has(id),
       connect: (device) => {
         try {
           made = this.open(device, onDisconnected);
@@ -193,6 +218,43 @@ export class FakeBluetooth implements DeviceLink {
     return link;
   }
 
+  private runScan(scan: Scan, onError: (error: Error) => void): Unsubscribe {
+    if (this.scan) throw new Error('The app already runs a scan');
+    this.scan = scan;
+    const failure = this.scanFailure();
+    this.scanWillFail = false;
+    queueMicrotask(() => {
+      if (this.scan !== scan) return;
+      if (failure) {
+        this.scan = null;
+        onError(new Error(failure));
+        return;
+      }
+      this.hear(scan);
+    });
+    return () => {
+      if (this.scan === scan) this.scan = null;
+    };
+  }
+
+  /** A Device advertises again: the app's scan hears it, and the phone makes the connections it waits to make. */
+  private onAdvertising(): void {
+    if (this.scan) this.hear(this.scan);
+    this.makeWaitedConnections();
+  }
+
+  /** The scan hears the peripherals that advertise now, and the phone learns their address. */
+  private hear(scan: Scan): void {
+    if (this.status === 'off' || (this.screen === 'off' && scan.service === null)) return;
+    for (const peripheral of this.peripherals) {
+      const advertisement = peripheral.advertisement();
+      if (this.scan !== scan || !advertisement) continue;
+      if (scan.service !== null && !advertisement.serviceUuids.includes(scan.service)) continue;
+      this.knownAddresses.add(advertisement.id);
+      scan.onAdvertisement(advertisement);
+    }
+  }
+
   /**
    * Makes each connection waited for whose Device advertises. Gives them all up while Bluetooth is off, or when the
    * app is not allowed to connect.
@@ -205,6 +267,7 @@ export class FakeBluetooth implements DeviceLink {
         wait.fail(new Error(failure));
         continue;
       }
+      if (!wait.addressKnown) continue;
       const device = this.devices().find((candidate) => candidate.id === wait.id);
       if (!device?.advertisement()) continue;
       this.stopWaiting(wait);

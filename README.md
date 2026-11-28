@@ -4,7 +4,7 @@ An alternative to the official app of the Omi wearable, called the Device here. 
 
 The V1 spec is [issue #1](https://github.com/mmaudet/omi-linto/issues/1). The domain language is in [GLOSSARY.md](GLOSSARY.md) and the decisions are in [docs/adr](docs/adr).
 
-**Status:** Capture in the background on Android ([#8](https://github.com/mmaudet/omi-linto/issues/8)). On Android, the app finds the Device, pairs it, and shows its connection and battery level. While they are connected, it cuts the speech the Device hears into Conversations, without network or credentials. It goes on with the app closed and the screen off, connects again by itself when the Device comes back in range, and finds the Device again when the app restarts.
+**Status:** Capture in the background on Android ([#8](https://github.com/mmaudet/omi-linto/issues/8)). On Android, the app finds the Device, pairs it, and shows its connection and battery level. While they are connected, it cuts the speech the Device hears into Conversations, without network or credentials. It goes on with the app closed and the screen off, connects again by itself when the Device comes back in range or Bluetooth turns back on, and finds the Device again when the app restarts.
 
 ## Requirements
 
@@ -53,9 +53,10 @@ JAVA_HOME=$(/usr/libexec/java_home -v 21) npx expo run:android
 9. Speak again, and tap **Close** on the Conversation in progress while you speak: it closes at once, and the speech that goes on starts a new Conversation.
 10. Stop speaking, then switch the Device off. It shows **Disconnected**, the notification **Device disconnected**, and the Conversation stays **In progress** until two minutes after the last speech, then shows **Pending**. Switch the Device on again: it connects by itself.
 11. Go back to the home screen, and walk away with the phone until the notification shows **Device disconnected**. Come back: it shows **Capturing** again, without opening the app.
-12. Lock the phone for 30 minutes near the Device, and speak now and then. Unlock it: the Conversations tab shows the Conversations of that time, each closed two minutes after its last speech.
-13. Force-stop omi-linto (Settings › Apps › omi-linto › Force stop) and open it again: the Device shows **Connected** without pairing it again.
-14. Go through the three tabs with the phone in dark theme, in French, at the largest font size, and with TalkBack on. The screens follow the theme and the language, the text grows without being cut off, TalkBack reads a label for every control, and it announces the connection status and the battery level when they change.
+12. Switch the Device off. Turn Bluetooth off, then on again, from the quick settings, and lock the phone. A minute later, switch the Device on: the notification shows **Capturing** again, without opening the app.
+13. Lock the phone for 30 minutes near the Device, and speak now and then. Unlock it: the Conversations tab shows the Conversations of that time, each closed two minutes after its last speech.
+14. Force-stop omi-linto (Settings › Apps › omi-linto › Force stop) and open it again: the Device shows **Connected** without pairing it again.
+15. Go through the three tabs with the phone in dark theme, in French, at the largest font size, and with TalkBack on. The screens follow the theme and the language, the text grows without being cut off, TalkBack reads a label for every control, and it announces the connection status and the battery level when they change.
 
 The app keeps its logs on the phone, as JSON lines. On a development build, read them with:
 

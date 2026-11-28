@@ -1,7 +1,7 @@
 import type { Advertisement, LinkConnection, PendingConnection, Unsubscribe } from './device-link';
 import type { EnginePorts } from './engine';
 import { reasonOf } from './errors';
-import { BATTERY_LEVEL, BATTERY_SERVICE, decodeBatteryLevel, isDevice } from './omi';
+import { BATTERY_LEVEL, BATTERY_SERVICE, OMI_SERVICE, decodeBatteryLevel, isDevice } from './omi';
 import type { DeviceState, NearbyDevice, PairedDevice } from './state';
 import type { Store } from './store';
 
@@ -19,7 +19,7 @@ export const initialDeviceState: DeviceState = {
 /** A scan stops by itself after this long, to spare the phone's battery. */
 const SCAN_DURATION_MS = 30_000;
 
-/** After the phone failed to connect to the paired Device, it tries again this much later. */
+/** After the phone failed to look for the paired Device or to connect to it, the app tries again this much later. */
 const RETRY_DELAY_MS = 10_000;
 
 /** The paired Device is kept as JSON under this key of the settings table, so that the app finds it again. */
@@ -54,6 +54,14 @@ export function createDeviceController(
   onConnected: (connection: LinkConnection) => Unsubscribe,
 ) {
   let scan: { stop: Unsubscribe; cancelTimeout: () => void } | null = null;
+  /** The app's own scan for the paired Device, before the phone's Bluetooth waits for it; null while it does not run. */
+  let lookout: Unsubscribe | null = null;
+  /**
+   * The Devices the phone's Bluetooth has heard since it last turned on, by the user's search or by the lookout: it
+   * waits only for those (see `DeviceLink.connectWhenInRange`). At start, Bluetooth may have restarted since the app
+   * last ran.
+   */
+  const heardDevices = new Set<string>();
   /** The connection to the paired Device that the phone's Bluetooth waits to make; null while it does not wait. */
   let waiting: PendingConnection | null = null;
   /** Stops what `onConnected` started; null while the Device is not connected. */
@@ -87,13 +95,43 @@ export function createDeviceController(
 
   /**
    * Has the phone's Bluetooth wait for the paired Device and connect to it, once the user allows Bluetooth and
-   * Bluetooth is on, unless the Device is connected or connecting.
+   * Bluetooth is on, unless the Device is connected or connecting. Until the phone has heard the Device since
+   * Bluetooth last turned on, the app first looks out for it.
    */
   function reconnect() {
     const { paired, connection, bluetoothAccess, bluetooth } = store.get();
-    if (!paired || connection !== 'disconnected' || waiting) return;
+    if (!paired || connection !== 'disconnected' || waiting || lookout) return;
     if (bluetoothAccess !== 'granted' || bluetooth !== 'on') return;
-    const pending = link.connectWhenInRange(paired.id, onLinkLost);
+    if (heardDevices.has(paired.id)) waitForDevice(paired.id);
+    // The app runs one scan at a time: the lookout waits for the end of the user's search.
+    else if (!scan) startLookout();
+  }
+
+  /** Scans for the paired Device until it advertises, so that the phone knows its address and can wait for it. */
+  function startLookout() {
+    lookout = link.scanForService(
+      OMI_SERVICE,
+      (advertisement) => {
+        if (advertisement.id !== store.get().paired?.id) return;
+        heardDevices.add(advertisement.id);
+        stopLookout();
+        reconnect();
+      },
+      (error) => {
+        lookout = null;
+        retryLater('device.lookoutFailed', error);
+      },
+    );
+  }
+
+  function stopLookout() {
+    lookout?.();
+    lookout = null;
+  }
+
+  /** Has the phone's Bluetooth wait for the Device, and tries again a little later if the connection fails. */
+  function waitForDevice(id: string) {
+    const pending = link.connectWhenInRange(id, onLinkLost);
     waiting = pending;
     void pending.connection.then(
       async (made) => {
@@ -104,14 +142,20 @@ export function createDeviceController(
       (error: unknown) => {
         if (waiting !== pending) return;
         waiting = null;
-        logger.write({ level: 'warn', event: 'device.connectionFailed', details: { reason: reasonOf(error) } });
-        timers.after(RETRY_DELAY_MS, reconnect);
+        retryLater('device.connectionFailed', error);
       },
     );
   }
 
+  /** Records why the app could not get the paired Device back, and tries again a little later. */
+  function retryLater(event: string, error: unknown) {
+    logger.write({ level: 'warn', event, details: { reason: reasonOf(error) } });
+    timers.after(RETRY_DELAY_MS, reconnect);
+  }
+
   function onAdvertisement(advertisement: Advertisement) {
     if (!isDevice(advertisement)) return;
+    heardDevices.add(advertisement.id);
     const found: NearbyDevice = {
       id: advertisement.id,
       name: advertisement.name,
@@ -136,6 +180,7 @@ export function createDeviceController(
   function onSearchTimedOut() {
     stopScan();
     if (store.get().nearby.length === 0) set({ problem: 'noDeviceFound' });
+    reconnect();
   }
 
   function onScanFailed(error: Error) {
@@ -143,6 +188,7 @@ export function createDeviceController(
     logger.write({ level: 'warn', event: 'device.scanFailed', details: { reason: reasonOf(error) } });
     stopScan();
     set({ problem: 'scanFailed' });
+    reconnect();
   }
 
   async function checkBluetoothAccess() {
@@ -172,6 +218,10 @@ export function createDeviceController(
       if (paired) set({ paired });
       link.watchStatus((bluetooth) => {
         set({ bluetooth });
+        if (bluetooth !== 'on') {
+          heardDevices.clear();
+          stopLookout();
+        }
         if (!canFindDevice(store.get())) stopScan();
         reconnect();
       });
@@ -187,6 +237,8 @@ export function createDeviceController(
 
     async startScan() {
       if (scan || !canFindDevice(store.get())) return;
+      // The app runs one scan at a time: the lookout stops for the user's search, and starts again after it.
+      stopLookout();
       set({ scanning: true, nearby: [], problem: null });
       scan = {
         stop: link.startScan(onAdvertisement, onScanFailed),
@@ -198,6 +250,7 @@ export function createDeviceController(
       if (store.get().connection !== 'disconnected') return;
       stopScan();
       // The user's choice replaces the Device the phone waited for, even when it is the same one.
+      stopLookout();
       waiting?.cancel();
       waiting = null;
       const name = store.get().nearby.find((device) => device.id === id)?.name ?? null;

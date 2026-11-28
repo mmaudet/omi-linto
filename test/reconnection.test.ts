@@ -17,6 +17,17 @@ describe('Reconnection', () => {
     expect(engine.getState().device).toMatchObject({ paired: { id: device.id }, connection: 'connected' });
   });
 
+  it('does not scan while the Device is out of range', async () => {
+    const { engine, bluetooth } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+
+    device.goOutOfRange();
+    await settle();
+
+    expect(bluetooth.scanRunning).toBe(false);
+  });
+
   it('reconnects to the Device by itself when the user turns Bluetooth back on', async () => {
     const { engine, bluetooth } = await createTestEngine();
     const device = bluetooth.addDevice();
@@ -28,6 +39,91 @@ describe('Reconnection', () => {
     await settle();
 
     expect(engine.getState().device).toMatchObject({ bluetooth: 'on', connection: 'connected' });
+  });
+
+  it('reconnects to the Device by itself when Bluetooth turns back on with the screen off', async () => {
+    const { engine, bluetooth } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    bluetooth.screenOff();
+    bluetooth.turnOff();
+    await settle();
+
+    bluetooth.turnOn();
+    await settle();
+
+    expect(engine.getState().device.connection).toBe('connected');
+  });
+
+  it('looks for the paired Device again when a search ends without finding it', async () => {
+    const { engine, bluetooth, timers } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    device.switchOff();
+    bluetooth.turnOff();
+    await settle();
+    bluetooth.turnOn();
+    await settle();
+    await engine.commands.startScan();
+    await settle();
+    timers.advance(30_000);
+    await settle();
+
+    device.switchOn();
+    await settle();
+
+    expect(engine.getState().device.connection).toBe('connected');
+  });
+
+  it('looks for the paired Device again when Bluetooth restarts while the app looks for it', async () => {
+    const { engine, bluetooth } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    device.goOutOfRange();
+    bluetooth.turnOff();
+    await settle();
+    bluetooth.turnOn();
+    await settle();
+    bluetooth.turnOff();
+    await settle();
+    bluetooth.turnOn();
+    await settle();
+
+    device.comeBackInRange();
+    await settle();
+
+    expect(engine.getState().device.connection).toBe('connected');
+  });
+
+  it('looks for the paired Device again a little later when the phone refuses to scan', async () => {
+    const before = await createTestEngine();
+    const device = before.bluetooth.addDevice();
+    await scanAndPair(before.engine, device);
+    before.bluetooth.failNextScan();
+    const after = await before.restart();
+    await settle();
+    expect(after.engine.getState().device).toMatchObject({ connection: 'disconnected', problem: null });
+
+    after.timers.advance(10_000);
+    await settle();
+
+    expect(after.engine.getState().device.connection).toBe('connected');
+  });
+
+  it('records in the log why the phone refused to look for the paired Device', async () => {
+    const before = await createTestEngine();
+    const device = before.bluetooth.addDevice();
+    await scanAndPair(before.engine, device);
+    before.bluetooth.failNextScan();
+
+    const after = await before.restart();
+    await settle();
+
+    expect(after.logs.entries).toContainEqual({
+      level: 'warn',
+      event: 'device.lookoutFailed',
+      details: { reason: 'Scan start failed' },
+    });
   });
 
   it('remembers the paired Device when the app starts again, and connects to it without pairing', async () => {
@@ -42,6 +138,20 @@ describe('Reconnection', () => {
       paired: { id: device.id, name: 'Omi' },
       connection: 'connected',
     });
+  });
+
+  it('finds the paired Device again when the app starts after the phone restarted', async () => {
+    const before = await createTestEngine();
+    const device = before.bluetooth.addDevice();
+    await scanAndPair(before.engine, device);
+    // The phone's Bluetooth turns off with the phone, and on again before the user opens the app.
+    before.bluetooth.turnOff();
+    before.bluetooth.turnOn();
+
+    const after = await before.restart();
+    await settle();
+
+    expect(after.engine.getState().device.connection).toBe('connected');
   });
 
   it('connects to the Device the user pairs even when the phone cannot remember it', async () => {
@@ -102,6 +212,19 @@ describe('Reconnection', () => {
     await settle();
 
     expect(engine.getState().device).toMatchObject({ connection: 'connected', problem: null });
+  });
+
+  it('does not scan while it waits for the Device whose pairing failed', async () => {
+    const { engine, bluetooth } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await engine.commands.startScan();
+    await settle();
+    device.switchOff();
+
+    await engine.commands.pair(device.id);
+    await settle();
+
+    expect(bluetooth.scanRunning).toBe(false);
   });
 
   it('tries again a little later when the phone fails to connect to the Device that came back', async () => {

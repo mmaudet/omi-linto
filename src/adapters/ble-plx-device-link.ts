@@ -1,7 +1,14 @@
 import { PermissionsAndroid } from 'react-native';
 import { BleManager, ScanMode, State, type Device } from 'react-native-ble-plx';
 
-import type { Advertisement, BluetoothStatus, DeviceLink, LinkConnection, PendingConnection } from '@/engine';
+import type {
+  Advertisement,
+  BluetoothStatus,
+  DeviceLink,
+  LinkConnection,
+  PendingConnection,
+  Unsubscribe,
+} from '@/engine';
 
 import { decodeBase64 } from './base64';
 
@@ -37,24 +44,13 @@ export function createBlePlxDeviceLink(manager: BleManager): DeviceLink {
     },
 
     startScan(onAdvertisement, onError) {
-      let scanning = true;
-      const fail = (error: unknown) => {
-        if (!scanning) return;
-        stop();
-        onError(toError(error));
-      };
-      const stop = () => {
-        if (!scanning) return;
-        scanning = false;
-        manager.stopDeviceScan().catch(() => undefined);
-      };
-      manager
-        .startDeviceScan(null, { scanMode: ScanMode.LowLatency }, (error, device) => {
-          if (error) fail(error);
-          else if (device && scanning) onAdvertisement(toAdvertisement(device));
-        })
-        .catch(fail);
-      return stop;
+      return scan(manager, null, ScanMode.LowLatency, onAdvertisement, onError);
+    },
+
+    scanForService(service, onAdvertisement, onError) {
+      // Android keeps a scan with a filter going with the screen off, and past its time limit for scans, where a scan
+      // without one only gets the results of other apps' scans. Low power listens about a tenth of the time.
+      return scan(manager, [service], ScanMode.LowPower, onAdvertisement, onError);
     },
 
     connect(id, onDisconnected) {
@@ -67,6 +63,37 @@ export function createBlePlxDeviceLink(manager: BleManager): DeviceLink {
       return open(manager, id, onDisconnected, { autoConnect: true });
     },
   };
+}
+
+/**
+ * Scans until the returned function is called, for the peripherals that advertise one of `services`, or for all of
+ * them when it is null. react-native-ble-plx runs one scan at a time, and the engine never asks for two.
+ */
+function scan(
+  manager: BleManager,
+  services: string[] | null,
+  scanMode: ScanMode,
+  onAdvertisement: (advertisement: Advertisement) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  let scanning = true;
+  const fail = (error: unknown) => {
+    if (!scanning) return;
+    stop();
+    onError(toError(error));
+  };
+  const stop = () => {
+    if (!scanning) return;
+    scanning = false;
+    manager.stopDeviceScan().catch(() => undefined);
+  };
+  manager
+    .startDeviceScan(services, { scanMode }, (error, device) => {
+      if (error) fail(error);
+      else if (device && scanning) onAdvertisement(toAdvertisement(device));
+    })
+    .catch(fail);
+  return stop;
 }
 
 /** Connects and discovers the peripheral's services, without a time limit unless `options.timeout` sets one. */
