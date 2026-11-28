@@ -9,6 +9,7 @@ The V1 spec is [issue #1](https://github.com/mmaudet/omi-linto/issues/1). The do
 ## Requirements
 
 - Node.js 22 and npm.
+- On macOS, Watchman (`brew install watchman`). Without it, Metro can stop with `EMFILE: too many open files`.
 - To build the Android app: JDK 21 (Temurin) and the Android SDK, as installed by Android Studio.
 - A phone on Android 12 or later, with USB debugging on.
 - A Device.
