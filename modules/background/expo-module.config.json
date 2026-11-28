@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["io.github.mmaudet.omilinto.background.BackgroundModule"]
+  }
+}

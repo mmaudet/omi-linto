@@ -4,8 +4,10 @@ export { reasonOf } from './errors';
 export { SILENCE_DURATIONS } from './settings';
 export type { SilenceDuration } from './settings';
 export type { Engine, EngineCommands, EnginePorts } from './engine';
-export type { Advertisement, DeviceLink, LinkConnection, Unsubscribe } from './device-link';
+export type { Advertisement, DeviceLink, LinkConnection, PendingConnection, Unsubscribe } from './device-link';
+export type { BackgroundRuntime, CaptureState } from './background-runtime';
 export type {
+  Access,
   BluetoothAccess,
   BluetoothStatus,
   ConnectionState,
@@ -15,12 +17,14 @@ export type {
   DeviceState,
   EngineState,
   NearbyDevice,
+  NotificationAccess,
   PairedDevice,
   Settings,
 } from './state';
 export type { Clock } from './clock';
 export type { Database, SqlRow, SqlValue } from './database';
 export type { LogDetails, LogEntry, Logger, LogLevel } from './logger';
+export type { Notice, Notifications } from './notifications';
 export type { OpusDecoder } from './opus';
 export type { Timers } from './timers';
 export type { VoiceActivity } from './voice-activity';

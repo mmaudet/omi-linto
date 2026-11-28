@@ -1,0 +1,53 @@
+import { NativeModule, requireNativeModule } from 'expo';
+
+/** What a notification says, and the name of its channel, all in the user's language. */
+export interface NotificationContent {
+  readonly channelName: string;
+  readonly title: string;
+  readonly text: string;
+}
+
+// A type rather than an interface, so that it fits the index signature of the native module's events map.
+type BackgroundEvents = {
+  onTimer(event: { id: number }): void;
+};
+
+declare class OmiLintoBackground extends NativeModule<BackgroundEvents> {
+  keepRunning(content: NotificationContent): void;
+  showNotice(content: NotificationContent): void;
+  notificationsEnabled(): boolean;
+  schedule(id: number, delayMs: number): void;
+  cancel(id: number): void;
+}
+
+const native = requireNativeModule<OmiLintoBackground>('OmiLintoBackground');
+
+/** Starts the foreground service that keeps Capture going while the app is closed, or updates its notification. */
+export function keepRunning(content: NotificationContent): void {
+  native.keepRunning(content);
+}
+
+/** Shows a notice about the Device; the next one replaces it. */
+export function showNotice(content: NotificationContent): void {
+  native.showNotice(content);
+}
+
+/** Whether the user lets the app show notifications. */
+export function notificationsEnabled(): boolean {
+  return native.notificationsEnabled();
+}
+
+/** Runs the timer `id` after `delayMs`, even with the screen off: the phone stays awake while a timer is pending. */
+export function scheduleTimer(id: number, delayMs: number): void {
+  native.schedule(id, delayMs);
+}
+
+export function cancelTimer(id: number): void {
+  native.cancel(id);
+}
+
+/** Calls `listener` with the id of each timer that runs; the returned function stops listening. */
+export function onTimer(listener: (id: number) => void): () => void {
+  const subscription = native.addListener('onTimer', ({ id }) => listener(id));
+  return () => subscription.remove();
+}

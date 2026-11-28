@@ -1,3 +1,6 @@
+import { keepCaptureRunning } from './background';
+import type { BackgroundRuntime } from './background-runtime';
+import { watchBatteryLevel } from './battery-alert';
 import { createCapture } from './capture';
 import type { Clock } from './clock';
 import { createConversations } from './conversations';
@@ -5,6 +8,7 @@ import { migrate, type Database } from './database';
 import { createDeviceController, initialDeviceState } from './device';
 import type { DeviceLink } from './device-link';
 import type { Logger } from './logger';
+import type { Notifications } from './notifications';
 import type { OpusDecoder } from './opus';
 import { createSettings, initialSettings, type SilenceDuration } from './settings';
 import type { EngineState } from './state';
@@ -20,6 +24,8 @@ export interface EnginePorts {
   readonly database: Database;
   readonly opusDecoder: OpusDecoder;
   readonly voiceActivity: VoiceActivity;
+  readonly notifications: Notifications;
+  readonly background: BackgroundRuntime;
 }
 
 export interface EngineCommands {
@@ -27,6 +33,10 @@ export interface EngineCommands {
   checkBluetoothAccess(): Promise<void>;
   /** Shows the system's Bluetooth permission dialog; the UI explains why first. */
   requestBluetoothAccess(): Promise<void>;
+  /** Reads notification access again, for when the user may have changed it in the phone's settings. */
+  checkNotificationAccess(): Promise<void>;
+  /** Shows the system's notification permission dialog; the UI explains why first. */
+  requestNotificationAccess(): Promise<void>;
   startScan(): Promise<void>;
   /** Chooses this Device as the user's and connects to it. */
   pair(deviceId: string): Promise<void>;
@@ -38,8 +48,8 @@ export interface EngineCommands {
 
 export interface Engine {
   /**
-   * Opens the database, then reads where the phone stands (Bluetooth access and status), before the UI shows
-   * anything that depends on it.
+   * Opens the database, then reads where the phone stands (Bluetooth access and status, notification access),
+   * before the UI shows anything that depends on it.
    */
   start(): Promise<void>;
   getState(): EngineState;
@@ -50,9 +60,11 @@ export interface Engine {
 export function createEngine(ports: EnginePorts): Engine {
   const store = createStore<EngineState>({
     device: initialDeviceState,
+    notificationAccess: 'unknown',
     conversations: [],
     settings: initialSettings,
   });
+  const notificationAccess = slice(store, 'notificationAccess');
   const settings = createSettings(ports, slice(store, 'settings'));
   const conversations = createConversations(
     ports,
@@ -61,19 +73,33 @@ export function createEngine(ports: EnginePorts): Engine {
   );
   const capture = createCapture(ports, conversations);
   const device = createDeviceController(ports, slice(store, 'device'), capture.start);
+  watchBatteryLevel(ports, slice(store, 'device'));
+  keepCaptureRunning(ports, store);
+
+  async function checkNotificationAccess() {
+    const access = await ports.notifications.checkAccess();
+    notificationAccess.update(() => access);
+  }
 
   return {
     async start() {
       await migrate(ports.database);
       await settings.load();
       await conversations.load();
+      // The Device first: reconnecting to it does not wait on notifications.
       await device.start();
+      await checkNotificationAccess();
     },
     getState: store.get,
     subscribe: store.subscribe,
     commands: {
       checkBluetoothAccess: device.checkBluetoothAccess,
       requestBluetoothAccess: device.requestBluetoothAccess,
+      checkNotificationAccess,
+      async requestNotificationAccess() {
+        const access = await ports.notifications.requestAccess();
+        notificationAccess.update(() => access);
+      },
       startScan: device.startScan,
       pair: device.pair,
       async closeConversation() {

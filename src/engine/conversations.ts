@@ -172,6 +172,10 @@ export function createConversations(
     speechStarted: (at: number) =>
       serially(async () => {
         speaking = true;
+        // The close falls behind while the phone sleeps: speech that comes after the silence has lasted is not
+        // part of the Conversation that silence ended.
+        const silenceStart = current?.lastSpeechEnd ?? null;
+        if (silenceStart !== null && at - silenceStart >= silenceDuration()) await close(silenceStart, 'silence');
         if (!current) {
           await open(at);
           return;

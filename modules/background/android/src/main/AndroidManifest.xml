@@ -1,0 +1,16 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- The foreground service that keeps Capture going while the app is closed. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+  <!-- Its notification, and the notices about the Device, from Android 13. -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <!-- Keeps the CPU awake while a timer of the engine is pending. -->
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+  <application>
+    <service
+      android:name="io.github.mmaudet.omilinto.background.CaptureService"
+      android:exported="false"
+      android:foregroundServiceType="connectedDevice" />
+  </application>
+</manifest>

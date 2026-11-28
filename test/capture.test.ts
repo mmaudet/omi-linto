@@ -74,6 +74,29 @@ describe('Capture', () => {
     ]);
   });
 
+  it('starts the next Conversation with speech that comes after the silence has lasted, though the phone slept through the close', async () => {
+    const { engine, bluetooth, timers, play, catchUp } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    const captureStart = timers.now();
+    await play(device, [...speech, ...silence(10_000)]);
+    // Asleep, the phone runs no timer, and the close of the Conversation falls behind. The Device's audio wakes the
+    // phone's Bluetooth before it.
+    timers.sleep();
+    timers.advance(180_000);
+    await catchUp();
+    const resumedAt = timers.now();
+
+    await play(device, speech);
+    timers.wake();
+    await catchUp();
+
+    expect(engine.getState().conversations).toEqual([
+      expect.objectContaining({ startedAt: around(resumedAt + SPEECH_START_MS), state: 'inProgress' }),
+      closedSpeechConversation(captureStart),
+    ]);
+  });
+
   it('logs as information when it dates the audio by the clock again, since the Device pauses in every silence', async () => {
     const { engine, bluetooth, timers, logs, play, catchUp } = await createTestEngine();
     const device = bluetooth.addDevice();
@@ -256,11 +279,12 @@ describe('Capture', () => {
     const captureStart = timers.now();
     const firstSpan = [...speech, ...silence(5_000)];
     await play(device, firstSpan);
-    device.linkLost();
+    device.goOutOfRange();
     await catchUp();
 
     timers.advance(60_000);
-    await scanAndPair(engine, device);
+    device.comeBackInRange();
+    await catchUp();
     await play(device, [...speech, ...silence(125_000)]);
 
     expect(engine.getState().conversations).toEqual([

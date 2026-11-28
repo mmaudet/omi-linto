@@ -39,26 +39,34 @@ export class FakeDevice {
   private batteryLevel: number;
   private readonly mtu: number;
   private readonly lossEvery: number | null;
+  /** Tells the phone's Bluetooth that the Device advertises again, so that a connection it waits to make can be made. */
+  private readonly onAdvertising: () => void;
   private switchedOn = true;
+  private inRange = true;
   private readWillFail = false;
+  private connectionWillFail = false;
   /** The firmware numbers every audio notification, on 16 bits that wrap around. */
   private nextPacketId = 0;
   /** The phone connected to the Device. The firmware accepts one connection (CONFIG_BT_MAX_CONN=1). */
   private central: { onDisconnected: () => void } | null = null;
   private readonly subscribers = new Map<string, Set<Listener>>();
 
-  constructor(options: FakeDeviceOptions = {}) {
+  constructor(options: FakeDeviceOptions = {}, onAdvertising: () => void = () => undefined) {
     this.id = fakeAddress();
     this.name = options.name ?? 'Omi';
     this.rssi = options.rssi ?? -60;
     this.batteryLevel = options.batteryLevel ?? 80;
     this.mtu = options.mtu ?? 512;
     this.lossEvery = options.lossEvery ?? null;
+    this.onAdvertising = onAdvertising;
   }
 
-  /** What a scan hears: nothing while the Device is off or connected, since it then stops advertising. */
+  /**
+   * What a scan hears: nothing while the Device is off, out of the phone's range, or connected, since it then stops
+   * advertising.
+   */
   advertisement(): Advertisement | null {
-    if (!this.switchedOn || this.central) return null;
+    if (!this.advertising()) return null;
     return {
       id: this.id,
       name: this.name,
@@ -67,15 +75,44 @@ export class FakeDevice {
     };
   }
 
-  acceptConnection(onDisconnected: () => void): void {
+  /** Accepts the phone's connection. The returned function ends it from the phone's side. */
+  acceptConnection(onDisconnected: () => void): () => void {
     if (!this.switchedOn) throw new Error('The Device does not answer');
+    if (!this.inRange) throw new Error('The Device is out of range');
     if (this.central) throw new Error('The Device is already connected to a phone');
-    this.central = { onDisconnected };
+    if (this.connectionWillFail) {
+      this.connectionWillFail = false;
+      throw new Error('GATT error 133');
+    }
+    const central = { onDisconnected };
+    this.central = central;
+    return () => {
+      if (this.central !== central) return;
+      this.central = null;
+      this.subscribers.clear();
+      this.advertiseIfFree();
+    };
   }
 
   switchOff(): void {
     this.switchedOn = false;
     this.dropConnection();
+  }
+
+  switchOn(): void {
+    this.switchedOn = true;
+    this.advertiseIfFree();
+  }
+
+  /** The wearer walks away from the phone: the link drops, and the phone no longer hears the Device. */
+  goOutOfRange(): void {
+    this.inRange = false;
+    this.dropConnection();
+  }
+
+  comeBackInRange(): void {
+    this.inRange = true;
+    this.advertiseIfFree();
   }
 
   /** The phone's end of the link went away, as when the phone turns Bluetooth off. */
@@ -103,6 +140,11 @@ export class FakeDevice {
       const fragment = frame.subarray(offset, offset + fragmentSize);
       this.notify(OMI_AUDIO_SERVICE, AUDIO_DATA, Uint8Array.of(id & 0xff, id >> 8, index, ...fragment));
     }
+  }
+
+  /** The next connection fails, as Android connections sometimes do with a generic GATT error (133). */
+  failNextConnection(): void {
+    this.connectionWillFail = true;
   }
 
   /** The next read fails, as Android reads sometimes do with a generic GATT error (133). */
@@ -151,11 +193,21 @@ export class FakeDevice {
     }
   }
 
+  private advertising(): boolean {
+    return this.switchedOn && this.inRange && !this.central;
+  }
+
+  /** The firmware advertises again as soon as it is on and free; the phone hears it when in range. */
+  private advertiseIfFree(): void {
+    if (this.advertising()) queueMicrotask(this.onAdvertising);
+  }
+
   private dropConnection(): void {
     const central = this.central;
     this.central = null;
     this.subscribers.clear();
     if (central) queueMicrotask(central.onDisconnected);
+    this.advertiseIfFree();
   }
 }
 

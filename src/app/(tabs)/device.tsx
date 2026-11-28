@@ -1,6 +1,6 @@
 import { Linking } from 'react-native';
 
-import { canFindDevice, type DeviceState, type EngineCommands } from '@/engine';
+import { canFindDevice, type DeviceState, type EngineCommands, type NotificationAccess } from '@/engine';
 import { Body, Button, Card, Heading, Problem, Screen } from '@/ui/components';
 import { useEngine, useEngineState } from '@/ui/engine';
 import { useStrings, type Strings } from '@/ui/strings';
@@ -8,12 +8,12 @@ import { useStrings, type Strings } from '@/ui/strings';
 type DeviceStrings = Strings['device'];
 
 export default function DeviceScreen() {
-  const { device } = useEngineState();
+  const { device, notificationAccess } = useEngineState();
   const { commands } = useEngine();
   const strings = useStrings().device;
   return (
     <Screen>
-      <Content device={device} commands={commands} strings={strings} />
+      <Content device={device} notificationAccess={notificationAccess} commands={commands} strings={strings} />
     </Screen>
   );
 }
@@ -24,7 +24,11 @@ interface Props {
   readonly strings: DeviceStrings;
 }
 
-function Content({ device, commands, strings }: Props) {
+interface ContentProps extends Props {
+  readonly notificationAccess: NotificationAccess;
+}
+
+function Content({ device, notificationAccess, commands, strings }: ContentProps) {
   switch (device.bluetoothAccess) {
     case 'unknown':
       return <Body muted>{strings.checking}</Body>;
@@ -47,7 +51,12 @@ function Content({ device, commands, strings }: Props) {
     case 'granted':
       return (
         <>
-          {device.paired && <PairedDevice device={device} strings={strings} />}
+          {device.paired && (
+            <>
+              <PairedDevice device={device} strings={strings} />
+              <NotificationAccessCard access={notificationAccess} commands={commands} strings={strings} />
+            </>
+          )}
           {device.bluetooth === 'off' && <Body>{strings.bluetoothOff}</Body>}
           {device.bluetooth === 'unsupported' && <Body>{strings.bluetoothUnsupported}</Body>}
           {device.problem && <Problem>{strings.problem[device.problem]}</Problem>}
@@ -66,6 +75,31 @@ function PairedDevice({ device, strings }: Omit<Props, 'commands'>) {
         <Body announceChanges>
           {device.batteryLevel === null ? strings.batteryUnknown : strings.battery(device.batteryLevel)}
         </Body>
+      )}
+    </Card>
+  );
+}
+
+/** Asks for notifications once the user has a Device: the persistent notification shows whether it captures. */
+function NotificationAccessCard({
+  access,
+  commands,
+  strings,
+}: Omit<Props, 'device'> & { access: NotificationAccess }) {
+  if (access === 'unknown' || access === 'granted') return null;
+  return (
+    <Card>
+      <Heading>{strings.notificationsTitle}</Heading>
+      {access === 'blocked' ? (
+        <>
+          <Body>{strings.notificationsBlocked}</Body>
+          <Button label={strings.openSettings} onPress={() => void Linking.openSettings()} />
+        </>
+      ) : (
+        <>
+          <Body>{strings.notificationsExplanation}</Body>
+          <Button label={strings.accessContinue} onPress={() => void commands.requestNotificationAccess()} />
+        </>
       )}
     </Card>
   );

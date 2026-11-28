@@ -1,40 +1,48 @@
-import type { Advertisement, BluetoothStatus, DeviceLink, LinkConnection, Unsubscribe } from '../../src/engine';
+import type {
+  Advertisement,
+  BluetoothStatus,
+  DeviceLink,
+  LinkConnection,
+  PendingConnection,
+  Unsubscribe,
+} from '../../src/engine';
 import { FakeDevice, fakeAddress, type FakeDeviceOptions } from './fake-device';
+import { FakePermission, type FakeAccess } from './fake-permission';
 
 interface Peripheral {
   advertisement(): Advertisement | null;
 }
 
-/**
- * Where the app stands with Android's Bluetooth permissions (BLUETOOTH_SCAN and BLUETOOTH_CONNECT, shown to the
- * user as "Nearby devices"). After two refusals Android stops asking and answers for the user.
- */
-export type FakeAccess = 'granted' | 'notAsked' | 'denied' | 'blocked';
+/** A connection to a Device; `close` ends it from the phone's side, as the app asked, so the app is not told. */
+interface Link {
+  readonly connection: LinkConnection;
+  close(): void;
+}
+
+/** A connection that the phone's Bluetooth waits to make, until its Device advertises. */
+interface Wait {
+  readonly id: string;
+  connect(device: FakeDevice): void;
+  fail(error: Error): void;
+}
 
 /**
  * The phone's Bluetooth as the engine sees it through the Device link port, with the peripherals around it.
  * Events are delivered asynchronously, as a real Bluetooth stack delivers them.
  */
 export class FakeBluetooth implements DeviceLink {
+  /** Android's Bluetooth permissions (BLUETOOTH_SCAN and BLUETOOTH_CONNECT, shown to the user as "Nearby devices"). */
+  readonly permission: FakePermission;
   private readonly peripherals: Peripheral[] = [];
-  private access: FakeAccess;
-  private answer: 'allow' | 'deny' = 'allow';
   private status: 'on' | 'off' = 'on';
   private readonly statusWatchers = new Set<(status: BluetoothStatus) => void>();
   private scanWillFail = false;
+  private waits: Wait[] = [];
+  /** The app's connections, which end with its process. */
+  private readonly links = new Set<Link>();
 
   constructor(options: { access?: FakeAccess } = {}) {
-    this.access = options.access ?? 'granted';
-  }
-
-  /** What the user will tap in the system's permission dialog. */
-  userWillAnswer(answer: 'allow' | 'deny'): void {
-    this.answer = answer;
-  }
-
-  /** The user allows Nearby devices for the app in the phone's settings, away from the app. */
-  allowAccessInSettings(): void {
-    this.access = 'granted';
+    this.permission = new FakePermission(options.access ?? 'granted');
   }
 
   /** The user turns Bluetooth off in the phone's quick settings, which drops every connection. */
@@ -42,6 +50,22 @@ export class FakeBluetooth implements DeviceLink {
     this.status = 'off';
     for (const device of this.devices()) device.linkLost();
     this.notifyStatus();
+    queueMicrotask(() => this.makeWaitedConnections());
+  }
+
+  turnOn(): void {
+    this.status = 'on';
+    this.notifyStatus();
+  }
+
+  /**
+   * The app's process ends, as when the user force-stops it: Android ends its connections and its waits, and
+   * forgets its status watchers, without telling it anything. The Devices it was connected to advertise again.
+   */
+  appStopped(): void {
+    this.statusWatchers.clear();
+    this.waits = [];
+    for (const link of [...this.links]) link.close();
   }
 
   /** Android refuses the next scan, as it does when an app starts too many scans in a short time. */
@@ -50,7 +74,7 @@ export class FakeBluetooth implements DeviceLink {
   }
 
   addDevice(options?: FakeDeviceOptions): FakeDevice {
-    const device = new FakeDevice(options);
+    const device = new FakeDevice(options, () => this.makeWaitedConnections());
     this.peripherals.push(device);
     return device;
   }
@@ -66,22 +90,12 @@ export class FakeBluetooth implements DeviceLink {
     this.peripherals.push({ advertisement: () => advertisement });
   }
 
-  /** Android only tells whether the permissions are granted, not whether it would still ask the user. */
-  async checkAccess(): Promise<'granted' | 'notGranted'> {
-    await Promise.resolve();
-    return this.access === 'granted' ? 'granted' : 'notGranted';
+  checkAccess(): Promise<'granted' | 'notGranted'> {
+    return this.permission.check();
   }
 
-  /** Shows the system's permission dialog, unless Android has stopped asking and answers alone. */
-  async requestAccess(): Promise<'granted' | 'notGranted' | 'blocked'> {
-    await Promise.resolve();
-    if (this.access === 'granted' || this.access === 'blocked') return this.access;
-    if (this.answer === 'allow') {
-      this.access = 'granted';
-      return 'granted';
-    }
-    this.access = this.access === 'denied' ? 'blocked' : 'denied';
-    return this.access === 'blocked' ? 'blocked' : 'notGranted';
+  requestAccess(): Promise<'granted' | 'notGranted' | 'blocked'> {
+    return this.permission.request();
   }
 
   watchStatus(onChange: (status: BluetoothStatus) => void): Unsubscribe {
@@ -114,20 +128,102 @@ export class FakeBluetooth implements DeviceLink {
 
   async connect(id: string, onDisconnected: () => void): Promise<LinkConnection> {
     await Promise.resolve();
+    if (!this.permission.granted) throw new Error('The app is not allowed to connect');
     const device = this.devices().find((candidate) => candidate.id === id);
     if (!device || this.status === 'off') throw new Error(`No peripheral ${id} in range`);
-    device.acceptConnection(onDisconnected);
-    return {
-      read: async (service, characteristic) => {
-        await Promise.resolve();
-        return device.read(service, characteristic);
+    return this.open(device, onDisconnected).connection;
+  }
+
+  connectWhenInRange(id: string, onDisconnected: () => void): PendingConnection {
+    let made: Link | null = null;
+    let settle: { resolve: (connection: LinkConnection) => void; reject: (error: Error) => void } | null = null;
+    const connection = new Promise<LinkConnection>((resolve, reject) => {
+      settle = { resolve, reject };
+    });
+    const wait: Wait = {
+      id,
+      connect: (device) => {
+        try {
+          made = this.open(device, onDisconnected);
+        } catch (error) {
+          settle?.reject(error instanceof Error ? error : new Error(String(error)));
+          return;
+        }
+        settle?.resolve(made.connection);
       },
-      subscribe: (service, characteristic, onValue) => device.subscribe(service, characteristic, onValue),
+      fail: (error) => settle?.reject(error),
+    };
+    this.waits.push(wait);
+    queueMicrotask(() => this.makeWaitedConnections());
+    return {
+      connection,
+      cancel: () => {
+        if (made) {
+          made.close();
+          return;
+        }
+        if (!this.waits.includes(wait)) return;
+        this.stopWaiting(wait);
+        wait.fail(new Error('Connection cancelled'));
+      },
     };
   }
 
+  private open(device: FakeDevice, onDisconnected: () => void): Link {
+    let closed = false;
+    const release = device.acceptConnection(() => {
+      this.links.delete(link);
+      if (!closed) onDisconnected();
+    });
+    const link: Link = {
+      connection: {
+        read: async (service, characteristic) => {
+          await Promise.resolve();
+          return device.read(service, characteristic);
+        },
+        subscribe: (service, characteristic, onValue) => device.subscribe(service, characteristic, onValue),
+      },
+      close: () => {
+        closed = true;
+        this.links.delete(link);
+        release();
+      },
+    };
+    this.links.add(link);
+    return link;
+  }
+
+  /**
+   * Makes each connection waited for whose Device advertises. Gives them all up while Bluetooth is off, or when the
+   * app is not allowed to connect.
+   */
+  private makeWaitedConnections(): void {
+    const failure = this.waitFailure();
+    for (const wait of [...this.waits]) {
+      if (failure) {
+        this.stopWaiting(wait);
+        wait.fail(new Error(failure));
+        continue;
+      }
+      const device = this.devices().find((candidate) => candidate.id === wait.id);
+      if (!device?.advertisement()) continue;
+      this.stopWaiting(wait);
+      wait.connect(device);
+    }
+  }
+
+  private waitFailure(): string | null {
+    if (!this.permission.granted) return 'The app is not allowed to connect';
+    if (this.status === 'off') return 'Bluetooth is off';
+    return null;
+  }
+
+  private stopWaiting(wait: Wait): void {
+    this.waits = this.waits.filter((other) => other !== wait);
+  }
+
   private scanFailure(): string | null {
-    if (this.access !== 'granted') return 'The app is not allowed to scan';
+    if (!this.permission.granted) return 'The app is not allowed to scan';
     if (this.status === 'off') return 'Bluetooth is off';
     if (this.scanWillFail) return 'Scan start failed';
     return null;

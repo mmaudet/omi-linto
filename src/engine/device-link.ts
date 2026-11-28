@@ -31,6 +31,20 @@ export interface DeviceLink {
    * `onDisconnected` runs once if the connection is lost afterwards.
    */
   connect(id: string, onDisconnected: () => void): Promise<LinkConnection>;
+  /**
+   * Connects to the peripheral as soon as it is in range, however long that takes: the phone's Bluetooth waits for
+   * it, and the app need not run anything meanwhile. The connection rejects when Bluetooth turns off.
+   * `onDisconnected` runs once if the connection is lost afterwards.
+   */
+  connectWhenInRange(id: string, onDisconnected: () => void): PendingConnection;
+}
+
+/** A connection that the phone's Bluetooth makes once the peripheral is in range. */
+export interface PendingConnection {
+  /** The connection, with the peripheral's services discovered. */
+  readonly connection: Promise<LinkConnection>;
+  /** Gives up waiting, and the connection rejects; if it has been made meanwhile, closes it without `onDisconnected`. */
+  cancel(): void;
 }
 
 /** An open connection to one peripheral. Services and characteristics are named by their UUIDs. */

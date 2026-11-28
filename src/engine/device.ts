@@ -1,8 +1,8 @@
-import type { Advertisement, LinkConnection, Unsubscribe } from './device-link';
+import type { Advertisement, LinkConnection, PendingConnection, Unsubscribe } from './device-link';
 import type { EnginePorts } from './engine';
 import { reasonOf } from './errors';
 import { BATTERY_LEVEL, BATTERY_SERVICE, decodeBatteryLevel, isDevice } from './omi';
-import type { DeviceState, NearbyDevice } from './state';
+import type { DeviceState, NearbyDevice, PairedDevice } from './state';
 import type { Store } from './store';
 
 export const initialDeviceState: DeviceState = {
@@ -19,6 +19,21 @@ export const initialDeviceState: DeviceState = {
 /** A scan stops by itself after this long, to spare the phone's battery. */
 const SCAN_DURATION_MS = 30_000;
 
+/** After the phone failed to connect to the paired Device, it tries again this much later. */
+const RETRY_DELAY_MS = 10_000;
+
+/** The paired Device is kept as JSON under this key of the settings table, so that the app finds it again. */
+const PAIRED_DEVICE_KEY = 'pairedDevice';
+
+/** The paired Device as the database keeps it, or null if the value is not one. */
+function pairedDeviceFrom(json: string): PairedDevice | null {
+  const value: unknown = JSON.parse(json);
+  if (typeof value !== 'object' || value === null) return null;
+  const { id, name } = value as Record<string, unknown>;
+  if (typeof id !== 'string' || (typeof name !== 'string' && name !== null)) return null;
+  return { id, name };
+}
+
 /** Whether the user can look for a Device now: Bluetooth is allowed and on, and no Device is connected. */
 export function canFindDevice(state: DeviceState): boolean {
   return (
@@ -30,18 +45,69 @@ export function canFindDevice(state: DeviceState): boolean {
 }
 
 /**
- * Finds the user's Device and keeps the Device state current. `onConnected` runs each time the Device connects;
- * the function it returns runs when the Device disconnects.
+ * Finds the user's Device, connects to it again whenever it comes back, and keeps the Device state current.
+ * `onConnected` runs each time the Device connects; the function it returns runs when the Device disconnects.
  */
 export function createDeviceController(
-  { deviceLink: link, timers, logger }: EnginePorts,
+  { deviceLink: link, timers, logger, database }: EnginePorts,
   store: Store<DeviceState>,
   onConnected: (connection: LinkConnection) => Unsubscribe,
 ) {
   let scan: { stop: Unsubscribe; cancelTimeout: () => void } | null = null;
+  /** The connection to the paired Device that the phone's Bluetooth waits to make; null while it does not wait. */
+  let waiting: PendingConnection | null = null;
+  /** Stops what `onConnected` started; null while the Device is not connected. */
+  let disconnected: Unsubscribe | null = null;
 
   function set(change: Partial<DeviceState>) {
     store.update((state) => ({ ...state, ...change }));
+  }
+
+  /** Follows the Device just connected: its audio goes to `onConnected`, its battery level to the state. */
+  async function onLinkMade(connection: LinkConnection) {
+    logger.write({ level: 'info', event: 'device.connected' });
+    set({ connection: 'connected', problem: null });
+    disconnected = onConnected(connection);
+    const showBatteryLevel = (value: Uint8Array) => set({ batteryLevel: decodeBatteryLevel(value) });
+    connection.subscribe(BATTERY_SERVICE, BATTERY_LEVEL, showBatteryLevel);
+    try {
+      showBatteryLevel(await connection.read(BATTERY_SERVICE, BATTERY_LEVEL));
+    } catch (error) {
+      logger.write({ level: 'warn', event: 'device.batteryReadFailed', details: { reason: reasonOf(error) } });
+    }
+  }
+
+  function onLinkLost() {
+    logger.write({ level: 'info', event: 'device.disconnected' });
+    set({ connection: 'disconnected', batteryLevel: null });
+    disconnected?.();
+    disconnected = null;
+    reconnect();
+  }
+
+  /**
+   * Has the phone's Bluetooth wait for the paired Device and connect to it, once the user allows Bluetooth and
+   * Bluetooth is on, unless the Device is connected or connecting.
+   */
+  function reconnect() {
+    const { paired, connection, bluetoothAccess, bluetooth } = store.get();
+    if (!paired || connection !== 'disconnected' || waiting) return;
+    if (bluetoothAccess !== 'granted' || bluetooth !== 'on') return;
+    const pending = link.connectWhenInRange(paired.id, onLinkLost);
+    waiting = pending;
+    void pending.connection.then(
+      async (made) => {
+        if (waiting !== pending) return;
+        waiting = null;
+        await onLinkMade(made);
+      },
+      (error: unknown) => {
+        if (waiting !== pending) return;
+        waiting = null;
+        logger.write({ level: 'warn', event: 'device.connectionFailed', details: { reason: reasonOf(error) } });
+        timers.after(RETRY_DELAY_MS, reconnect);
+      },
+    );
   }
 
   function onAdvertisement(advertisement: Advertisement) {
@@ -81,13 +147,33 @@ export function createDeviceController(
 
   async function checkBluetoothAccess() {
     set({ bluetoothAccess: await link.checkAccess() });
+    reconnect();
+  }
+
+  /** Keeps the paired Device for the next start; if the database fails, the pairing lasts until the app stops. */
+  async function remember(paired: PairedDevice) {
+    try {
+      await database.run('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [
+        PAIRED_DEVICE_KEY,
+        JSON.stringify(paired),
+      ]);
+    } catch (error) {
+      logger.write({ level: 'error', event: 'device.rememberFailed', details: { reason: reasonOf(error) } });
+    }
   }
 
   return {
+    /** Finds the paired Device again, and connects to it once the phone allows. */
     async start() {
+      const [saved] = await database.all<{ value: string }>('SELECT value FROM settings WHERE key = ?', [
+        PAIRED_DEVICE_KEY,
+      ]);
+      const paired = saved ? pairedDeviceFrom(saved.value) : null;
+      if (paired) set({ paired });
       link.watchStatus((bluetooth) => {
         set({ bluetooth });
         if (!canFindDevice(store.get())) stopScan();
+        reconnect();
       });
       await checkBluetoothAccess();
     },
@@ -96,6 +182,7 @@ export function createDeviceController(
 
     async requestBluetoothAccess() {
       set({ bluetoothAccess: await link.requestAccess() });
+      reconnect();
     },
 
     async startScan() {
@@ -110,32 +197,24 @@ export function createDeviceController(
     async pair(id: string) {
       if (store.get().connection !== 'disconnected') return;
       stopScan();
+      // The user's choice replaces the Device the phone waited for, even when it is the same one.
+      waiting?.cancel();
+      waiting = null;
       const name = store.get().nearby.find((device) => device.id === id)?.name ?? null;
       // The Devices found are no longer an offer: the user has chosen, and the chosen one stops advertising.
       set({ paired: { id, name }, nearby: [], connection: 'connecting', problem: null });
+      await remember({ id, name });
       let connection: LinkConnection;
-      let onDisconnected: Unsubscribe | null = null;
       try {
-        connection = await link.connect(id, () => {
-          logger.write({ level: 'info', event: 'device.disconnected' });
-          set({ connection: 'disconnected', batteryLevel: null });
-          onDisconnected?.();
-        });
+        connection = await link.connect(id, onLinkLost);
       } catch (error) {
         logger.write({ level: 'warn', event: 'device.connectionFailed', details: { reason: reasonOf(error) } });
         set({ connection: 'disconnected', problem: 'connectionFailed' });
+        // The Device may be off or out of range for now: the phone connects to it once it can.
+        reconnect();
         return;
       }
-      logger.write({ level: 'info', event: 'device.connected' });
-      set({ connection: 'connected' });
-      onDisconnected = onConnected(connection);
-      const showBatteryLevel = (value: Uint8Array) => set({ batteryLevel: decodeBatteryLevel(value) });
-      connection.subscribe(BATTERY_SERVICE, BATTERY_LEVEL, showBatteryLevel);
-      try {
-        showBatteryLevel(await connection.read(BATTERY_SERVICE, BATTERY_LEVEL));
-      } catch (error) {
-        logger.write({ level: 'warn', event: 'device.batteryReadFailed', details: { reason: reasonOf(error) } });
-      }
+      await onLinkMade(connection);
     },
   };
 }

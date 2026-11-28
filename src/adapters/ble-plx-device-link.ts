@@ -1,7 +1,7 @@
 import { PermissionsAndroid } from 'react-native';
 import { BleManager, ScanMode, State, type Device } from 'react-native-ble-plx';
 
-import type { Advertisement, BluetoothStatus, DeviceLink, LinkConnection } from '@/engine';
+import type { Advertisement, BluetoothStatus, DeviceLink, LinkConnection, PendingConnection } from '@/engine';
 
 import { decodeBase64 } from './base64';
 
@@ -57,31 +57,63 @@ export function createBlePlxDeviceLink(manager: BleManager): DeviceLink {
       return stop;
     },
 
-    async connect(id, onDisconnected) {
-      // Listens before connecting, so that no disconnection goes unheard; the closure changes the phase.
-      const attempt: { phase: 'connecting' | 'connected' | 'closed' } = { phase: 'connecting' };
-      const disconnection = manager.onDeviceDisconnected(id, () => {
-        const wasConnected = attempt.phase === 'connected';
-        close();
-        if (wasConnected) onDisconnected();
-      });
-      const close = () => {
-        if (attempt.phase === 'closed') return;
-        attempt.phase = 'closed';
-        disconnection.remove();
-      };
-      try {
-        await manager.connectToDevice(id, { requestMTU: MTU, timeout: CONNECT_TIMEOUT_MS });
-        await manager.discoverAllServicesAndCharacteristicsForDevice(id);
-        if (attempt.phase === 'closed') throw new Error('The Device disconnected while connecting');
-      } catch (error) {
-        close();
-        // The Device accepts one connection at a time: never leave a half-open one behind.
-        await manager.cancelDeviceConnection(id).catch(() => undefined);
-        throw toError(error);
-      }
-      attempt.phase = 'connected';
-      return linkConnection(manager, id);
+    connect(id, onDisconnected) {
+      return open(manager, id, onDisconnected, { timeout: CONNECT_TIMEOUT_MS }).connection;
+    },
+
+    connectWhenInRange(id, onDisconnected) {
+      // Android's autoConnect (BluetoothDevice.connectGatt): the Bluetooth stack watches for the peripheral without a
+      // time limit, in its own process, and connects as soon as it advertises.
+      return open(manager, id, onDisconnected, { autoConnect: true });
+    },
+  };
+}
+
+/** Connects and discovers the peripheral's services, without a time limit unless `options.timeout` sets one. */
+function open(
+  manager: BleManager,
+  id: string,
+  onDisconnected: () => void,
+  options: { autoConnect?: boolean; timeout?: number },
+): PendingConnection {
+  // Listens before connecting, so that no disconnection goes unheard; the closures change the phase.
+  const attempt: { phase: 'connecting' | 'connected' | 'closed'; cancelled: boolean } = {
+    phase: 'connecting',
+    cancelled: false,
+  };
+  const disconnection = manager.onDeviceDisconnected(id, () => {
+    const wasConnected = attempt.phase === 'connected';
+    close();
+    if (wasConnected) onDisconnected();
+  });
+  const close = () => {
+    if (attempt.phase === 'closed') return;
+    attempt.phase = 'closed';
+    disconnection.remove();
+  };
+  const connection = (async () => {
+    try {
+      await manager.connectToDevice(id, { requestMTU: MTU, ...options });
+      await manager.discoverAllServicesAndCharacteristicsForDevice(id);
+      if (attempt.phase === 'closed') throw new Error('The Device disconnected while connecting');
+    } catch (error) {
+      close();
+      // The Device accepts one connection at a time: never leave a half-open one behind. A cancel has already ended
+      // it, and ending it again here could end the connection the engine opened since to the same Device.
+      if (!attempt.cancelled) await manager.cancelDeviceConnection(id).catch(() => undefined);
+      throw toError(error);
+    }
+    attempt.phase = 'connected';
+    return linkConnection(manager, id);
+  })();
+  return {
+    connection,
+    cancel() {
+      if (attempt.cancelled) return;
+      attempt.cancelled = true;
+      close();
+      // Ends the wait, or the connection made meanwhile; the closed phase keeps onDisconnected from running.
+      manager.cancelDeviceConnection(id).catch(() => undefined);
     },
   };
 }

@@ -1,4 +1,4 @@
-import { useLocales } from 'expo-localization';
+import { getLocales, useLocales } from 'expo-localization';
 import { useMemo } from 'react';
 
 type TimeUnit = 'hour' | 'minute' | 'second';
@@ -67,6 +67,10 @@ const en = {
     },
     battery: (percent: number) => `Battery ${percent}%`,
     batteryUnknown: 'Battery level unknown',
+    notificationsTitle: 'Notifications',
+    notificationsExplanation:
+      'A persistent notification shows whether the app is capturing, even while it is closed, and another one tells you when the Device battery runs low. Android will now ask you to allow notifications.',
+    notificationsBlocked: 'Notifications are blocked. Allow them for this app in the phone settings.',
     problem: {
       scanFailed: 'The search could not start. Try again in a moment.',
       noDeviceFound:
@@ -74,6 +78,19 @@ const en = {
       connectionFailed:
         'Could not connect. Check that the Device is on, close by, and not connected to another phone.',
     },
+  },
+  /** The persistent notification of the service that keeps Capture going while the app is closed. */
+  capture: {
+    channel: 'Capture',
+    connected: { title: 'Capturing', text: 'The Device is connected.' },
+    disconnected: { title: 'Device disconnected', text: 'Capture resumes as soon as the Device is back.' },
+  },
+  notices: {
+    channel: 'Device alerts',
+    batteryLow: (percent: number) => ({
+      title: 'Device battery low',
+      text: `${percent}% left. Charge the Device to keep capturing.`,
+    }),
   },
   settings: {
     silenceDuration: 'Close a Conversation after a silence of',
@@ -134,6 +151,11 @@ const fr: Strings = {
     },
     battery: (percent: number) => `Batterie ${percent} %`,
     batteryUnknown: 'Niveau de batterie inconnu',
+    notificationsTitle: 'Notifications',
+    notificationsExplanation:
+      'L’application indique dans une notification permanente si la capture est en cours, même quand elle est fermée, et vous prévient quand la batterie de l’appareil est faible. Android va vous demander d’autoriser les notifications.',
+    notificationsBlocked:
+      'Les notifications sont bloquées. Autorisez-les pour cette application dans les paramètres du téléphone.',
     problem: {
       scanFailed: 'La recherche n’a pas pu démarrer. Réessayez dans un instant.',
       noDeviceFound:
@@ -142,16 +164,37 @@ const fr: Strings = {
         'Connexion impossible. Vérifiez que l’appareil est allumé, à proximité, et qu’il n’est connecté à aucun autre téléphone.',
     },
   },
+  capture: {
+    channel: 'Capture',
+    connected: { title: 'Capture en cours', text: 'L’appareil est connecté.' },
+    disconnected: { title: 'Appareil déconnecté', text: 'La capture reprendra dès le retour de l’appareil.' },
+  },
+  notices: {
+    channel: 'Alertes de l’appareil',
+    batteryLow: (percent: number) => ({
+      title: 'Batterie de l’appareil faible',
+      text: `Il reste ${percent} %. Rechargez l’appareil pour continuer la capture.`,
+    }),
+  },
   settings: {
     silenceDuration: 'Terminer une conversation après un silence de',
     version: (version: string) => `Version ${version}`,
   },
 };
 
+function stringsFor(languageCode: string | null | undefined): Strings {
+  return languageCode === 'fr' ? fr : en;
+}
+
 /** The strings in the phone's language: French for French, English otherwise. */
 export function useStrings(): Strings {
   const [locale] = useLocales();
-  return locale?.languageCode === 'fr' ? fr : en;
+  return stringsFor(locale?.languageCode);
+}
+
+/** The same strings, for what the app writes outside its screens, such as its notifications. */
+export function currentStrings(): Strings {
+  return stringsFor(getLocales()[0]?.languageCode);
 }
 
 /**

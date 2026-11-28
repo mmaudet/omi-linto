@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'io.github.mmaudet.omilinto'
+version = '0.1.0'
+
+android {
+  namespace 'io.github.mmaudet.omilinto.background'
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}

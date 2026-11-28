@@ -189,7 +189,7 @@ describe('Device', () => {
   it('asks the user for Bluetooth access, then scans', async () => {
     const { engine, bluetooth } = await createTestEngine({ bluetoothAccess: 'notAsked' });
     const device = bluetooth.addDevice();
-    bluetooth.userWillAnswer('allow');
+    bluetooth.permission.userWillAnswer('allow');
 
     await engine.commands.requestBluetoothAccess();
     await engine.commands.startScan();
@@ -204,7 +204,7 @@ describe('Device', () => {
 
   it('asks again after a first refusal, and is blocked after a second', async () => {
     const { engine, bluetooth } = await createTestEngine({ bluetoothAccess: 'notAsked' });
-    bluetooth.userWillAnswer('deny');
+    bluetooth.permission.userWillAnswer('deny');
 
     await engine.commands.requestBluetoothAccess();
     expect(engine.getState().device.bluetoothAccess).toBe('notGranted');
@@ -215,7 +215,7 @@ describe('Device', () => {
 
   it('notices Bluetooth access the user allows later in the phone settings', async () => {
     const { engine, bluetooth } = await createTestEngine({ bluetoothAccess: 'blocked' });
-    bluetooth.allowAccessInSettings();
+    bluetooth.permission.allowInSettings();
 
     await engine.commands.checkBluetoothAccess();
 

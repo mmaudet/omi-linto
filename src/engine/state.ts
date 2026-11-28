@@ -13,10 +13,16 @@ export interface PairedDevice {
 }
 
 /**
- * Whether the phone lets the app use Bluetooth. `unknown` until the engine has checked; `blocked` once the
- * system no longer asks the user, who must then allow it in the phone's settings.
+ * Whether the phone lets the app do something that needs the user's permission. `unknown` until the engine has
+ * checked; `blocked` once the system no longer asks the user, who must then allow it in the phone's settings.
  */
-export type BluetoothAccess = 'unknown' | 'granted' | 'notGranted' | 'blocked';
+export type Access = 'unknown' | 'granted' | 'notGranted' | 'blocked';
+
+/** Whether the phone lets the app use Bluetooth. */
+export type BluetoothAccess = Access;
+
+/** Whether the phone lets the app show notifications. */
+export type NotificationAccess = Access;
 
 /** Whether the phone's Bluetooth is on. `unknown` until the phone has said, or while it is changing. */
 export type BluetoothStatus = 'unknown' | 'on' | 'off' | 'unsupported';
@@ -56,6 +62,7 @@ export interface Settings {
 
 export interface EngineState {
   readonly device: DeviceState;
+  readonly notificationAccess: NotificationAccess;
   /** Newest first. */
   readonly conversations: readonly Conversation[];
   readonly settings: Settings;

@@ -7,16 +7,27 @@ import { createOnnxVoiceActivity } from './adapters/onnx-voice-activity';
 import { PendingWork } from './adapters/pending-work';
 import { createWasmOpusDecoder } from './adapters/wasm-opus-decoder';
 import { FRAME_MS, type OpusFrames } from './fakes/audio';
-import { FakeBluetooth, type FakeAccess } from './fakes/fake-bluetooth';
+import { FakeBackgroundRuntime } from './fakes/fake-background-runtime';
+import { FakeBluetooth } from './fakes/fake-bluetooth';
 import type { FakeDevice } from './fakes/fake-device';
+import { FakeNotifications } from './fakes/fake-notifications';
+import type { FakeAccess } from './fakes/fake-permission';
 import { ManualTimers } from './fakes/manual-timers';
 import { MemoryLogger } from './fakes/memory-logger';
 
 export interface TestEngineOptions {
   /** Where the app stands with the phone's Bluetooth permissions when it starts; granted by default. */
   readonly bluetoothAccess?: FakeAccess;
+  /** Where the app stands with the phone's notification permission when it starts; granted by default. */
+  readonly notificationAccess?: FakeAccess;
   /** The app's database as an earlier run left it, to start the engine again after the app stopped. */
   readonly database?: DatabaseSync;
+  /** The phone's Bluetooth, with the Devices around it, to start the app again on the same phone. */
+  readonly bluetooth?: FakeBluetooth;
+  /** The phone's notifications, with their permission, to start the app again on the same phone. */
+  readonly notifications?: FakeNotifications;
+  /** When the engine starts, in milliseconds since the Unix epoch. */
+  readonly startAt?: number;
 }
 
 /** The Device sends audio in steps of this many frames, between which time moves on. */
@@ -26,12 +37,15 @@ const FRAMES_PER_STEP = 10;
  * Builds and starts a whole engine with test adapters, the way the app does with platform adapters.
  * Tests drive it through its commands and read its state; the fakes stand for the outside world.
  */
-export async function createTestEngine(options: TestEngineOptions = {}) {
-  const bluetooth = new FakeBluetooth({ access: options.bluetoothAccess ?? 'granted' });
-  const timers = new ManualTimers();
+export async function createTestEngine(options: TestEngineOptions = {}): Promise<TestEngine> {
+  const bluetooth = options.bluetooth ?? new FakeBluetooth({ access: options.bluetoothAccess ?? 'granted' });
+  const timers = new ManualTimers(options.startAt);
   const logs = new MemoryLogger();
   const work = new PendingWork();
   const database = options.database ?? new DatabaseSync(':memory:');
+  const notifications = options.notifications ?? new FakeNotifications(options.notificationAccess ?? 'granted');
+  // Android's foreground service ends with the app's process: each start finds none running.
+  const background = new FakeBackgroundRuntime(notifications.permission);
   const engine = createEngine({
     deviceLink: bluetooth,
     timers,
@@ -40,6 +54,8 @@ export async function createTestEngine(options: TestEngineOptions = {}) {
     database: createNodeSqliteDatabase(database),
     opusDecoder: await createWasmOpusDecoder(),
     voiceActivity: await createOnnxVoiceActivity(work),
+    notifications,
+    background,
   });
   await engine.start();
 
@@ -60,7 +76,29 @@ export async function createTestEngine(options: TestEngineOptions = {}) {
     }
   }
 
-  return { engine, bluetooth, timers, logs, database, play, catchUp };
+  /**
+   * The user force-stops the app and opens it again: Android ends the app's connections without telling it, and a
+   * new engine starts on the same phone, with the same database, where the clock stood.
+   */
+  function restart(): Promise<TestEngine> {
+    bluetooth.appStopped();
+    return createTestEngine({ ...options, database, bluetooth, notifications, startAt: timers.now() });
+  }
+
+  return { engine, bluetooth, timers, logs, database, notifications, background, play, catchUp, restart };
+}
+
+export interface TestEngine {
+  readonly engine: Engine;
+  readonly bluetooth: FakeBluetooth;
+  readonly timers: ManualTimers;
+  readonly logs: MemoryLogger;
+  readonly notifications: FakeNotifications;
+  readonly background: FakeBackgroundRuntime;
+  readonly database: DatabaseSync;
+  play(device: FakeDevice, frames: OpusFrames): Promise<void>;
+  catchUp(): Promise<void>;
+  restart(): Promise<TestEngine>;
 }
 
 /** Lets every pending Bluetooth event and promise run. The fakes never use timers, so one macrotask turn is enough. */
