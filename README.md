@@ -1,0 +1,68 @@
+# omi-linto
+
+An alternative to the official app of the Omi wearable, called the Device here. It transcribes with LinTO using your own token, summarizes with the LLM endpoint you choose, and can back up to your Twake Drive. It has no backend of its own.
+
+The V1 spec is [issue #1](https://github.com/mmaudet/omi-linto/issues/1). The domain language is in [GLOSSARY.md](GLOSSARY.md) and the decisions are in [docs/adr](docs/adr).
+
+**Status:** walking skeleton ([#5](https://github.com/mmaudet/omi-linto/issues/5)). On Android, the app finds the Device, pairs it, and shows its connection and battery level.
+
+## Requirements
+
+- Node.js 22 and npm.
+- To build the Android app: JDK 21 (Temurin) and the Android SDK, as installed by Android Studio.
+- A phone on Android 12 or later, with USB debugging on.
+- A Device.
+
+## Run the check
+
+```sh
+npm ci
+npm run check
+```
+
+The check runs type checking, lint and the tests. The tests build the whole engine on Node with test adapters, including a fake Device that follows the Omi protocol. CI runs the same check on every push, and builds the Android development APK.
+
+## Build the development APK
+
+The development APK is an Expo development build: it loads the app's JavaScript from Metro, the development server on your computer.
+
+**From CI.** Open the latest run of the CI workflow on GitHub Actions, download the `omi-linto-development-apk` artifact, unzip it, and install it with `adb install app-debug.apk`.
+
+**Locally.** With the phone plugged in:
+
+```sh
+npx expo prebuild --platform android
+JAVA_HOME=$(/usr/libexec/java_home -v 21) npx expo run:android
+```
+
+`expo run:android` builds the APK, installs it on the phone and starts Metro. The APK lands in `android/app/build/outputs/apk/debug/`.
+
+**Connect the app to Metro.** Start Metro with `npm start`. When the phone is on the same Wi-Fi network as the computer, the app lists the server. Over USB, run `adb reverse tcp:8081 tcp:8081`, then choose **Enter URL manually** in the app and type `http://localhost:8081`.
+
+## Owner check on a real phone
+
+1. Release the Device from the official Omi app: force-stop it (Settings › Apps › Omi › Force stop) or remove the Device from it. The Device talks to one phone at a time and stops advertising while connected.
+2. Open omi-linto and go to the Device tab. Read the explanation, tap **Continue** and allow **Nearby devices**.
+3. Tap **Find my Device**, then **Pair** next to the Device. If the search finds nothing within 30 seconds, the screen says so.
+4. The Device shows **Connected** and its battery level.
+5. Switch the Device off. It shows **Disconnected**.
+6. Go through the three tabs with the phone in dark theme, in French, at the largest font size, and with TalkBack on. The screens follow the theme and the language, the text grows without being cut off, TalkBack reads a label for every control, and it announces the connection status and the battery level when they change.
+
+The app keeps its logs on the phone, as JSON lines. On a development build, read them with:
+
+```sh
+adb shell run-as io.github.mmaudet.omilinto cat files/logs/app.log
+```
+
+## Layout
+
+- `src/engine`: the headless engine. The UI sends it commands and renders its observable state. It reaches the platform only through ports: the Device link (Bluetooth at the level of characteristics), timers and the logger.
+- `src/adapters`: the phone's side of the ports. Bluetooth goes through react-native-ble-plx ([ADR 0001](docs/adr/0001-react-native-instead-of-flutter.md)).
+- `src/app` and `src/ui`: the screens, with Expo Router. Every string exists in English and French, following the phone's language. The screens follow the system's light or dark theme and font size, and label every control for screen readers.
+- `test`: the engine tests and their fakes.
+
+The app name, the Android package `io.github.mmaudet.omilinto` and the `omilinto` scheme are provisional, until [#2](https://github.com/mmaudet/omi-linto/issues/2) settles them.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

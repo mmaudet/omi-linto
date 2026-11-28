@@ -1,0 +1,129 @@
+import type { Advertisement } from '../../src/engine';
+
+// The Device as its firmware presents it (BasedHardware/omi at 799aa28, omi/firmware/omi/src/lib/core/transport.c
+// and omi/firmware/omi/omi.conf). The advertising data carries the Omi audio service; the scan response carries
+// the Device Information service and the name. The battery uses the standard Battery service (Bluetooth SIG
+// assigned numbers 0x180F and 0x2A19). These literals are kept apart from the engine's own constants on purpose,
+// so that a wrong UUID in the engine fails a test instead of being copied here.
+const OMI_AUDIO_SERVICE = '19b10000-e8f2-537e-4f6c-d104768a1214';
+const DEVICE_INFORMATION_SERVICE = '0000180a-0000-1000-8000-00805f9b34fb';
+const BATTERY_SERVICE = '0000180f-0000-1000-8000-00805f9b34fb';
+const BATTERY_LEVEL = '00002a19-0000-1000-8000-00805f9b34fb';
+
+export interface FakeDeviceOptions {
+  readonly name?: string;
+  readonly rssi?: number;
+  readonly batteryLevel?: number;
+}
+
+type Listener = (value: Uint8Array) => void;
+
+/** A Device as the phone sees it over Bluetooth, at the level of advertisements and characteristics. */
+export class FakeDevice {
+  readonly id: string;
+  readonly name: string;
+  readonly rssi: number;
+  private batteryLevel: number;
+  private switchedOn = true;
+  private readWillFail = false;
+  /** The phone connected to the Device. The firmware accepts one connection (CONFIG_BT_MAX_CONN=1). */
+  private central: { onDisconnected: () => void } | null = null;
+  private readonly subscribers = new Map<string, Set<Listener>>();
+
+  constructor(options: FakeDeviceOptions = {}) {
+    this.id = fakeAddress();
+    this.name = options.name ?? 'Omi';
+    this.rssi = options.rssi ?? -60;
+    this.batteryLevel = options.batteryLevel ?? 80;
+  }
+
+  /** What a scan hears: nothing while the Device is off or connected, since it then stops advertising. */
+  advertisement(): Advertisement | null {
+    if (!this.switchedOn || this.central) return null;
+    return {
+      id: this.id,
+      name: this.name,
+      rssi: this.rssi,
+      serviceUuids: [OMI_AUDIO_SERVICE, DEVICE_INFORMATION_SERVICE],
+    };
+  }
+
+  acceptConnection(onDisconnected: () => void): void {
+    if (!this.switchedOn) throw new Error('The Device does not answer');
+    if (this.central) throw new Error('The Device is already connected to a phone');
+    this.central = { onDisconnected };
+  }
+
+  switchOff(): void {
+    this.switchedOn = false;
+    this.dropConnection();
+  }
+
+  /** The phone's end of the link went away, as when the phone turns Bluetooth off. */
+  linkLost(): void {
+    this.dropConnection();
+  }
+
+  setBatteryLevel(level: number): void {
+    this.batteryLevel = level;
+    this.notify(BATTERY_SERVICE, BATTERY_LEVEL, Uint8Array.of(level));
+  }
+
+  /** The next read fails, as Android reads sometimes do with a generic GATT error (133). */
+  failNextRead(): void {
+    this.readWillFail = true;
+  }
+
+  /** A GATT read. Unknown characteristics fail, as they do on the real Device. */
+  read(service: string, characteristic: string): Uint8Array {
+    this.requireConnection();
+    if (this.readWillFail) {
+      this.readWillFail = false;
+      throw new Error('GATT error 133');
+    }
+    if (service === BATTERY_SERVICE && characteristic === BATTERY_LEVEL) {
+      return Uint8Array.of(this.batteryLevel);
+    }
+    throw new Error(`The Device has no readable characteristic ${characteristic} in service ${service}`);
+  }
+
+  /** Turns on notifications for a characteristic that supports them. */
+  subscribe(service: string, characteristic: string, onValue: Listener): () => void {
+    this.requireConnection();
+    if (!(service === BATTERY_SERVICE && characteristic === BATTERY_LEVEL)) {
+      throw new Error(`The Device cannot notify characteristic ${characteristic} in service ${service}`);
+    }
+    const key = `${service}/${characteristic}`;
+    const listeners = this.subscribers.get(key) ?? new Set<Listener>();
+    listeners.add(onValue);
+    this.subscribers.set(key, listeners);
+    return () => {
+      listeners.delete(onValue);
+    };
+  }
+
+  private requireConnection(): void {
+    if (!this.central) throw new Error('The Device is not connected');
+  }
+
+  private notify(service: string, characteristic: string, value: Uint8Array): void {
+    for (const listener of this.subscribers.get(`${service}/${characteristic}`) ?? []) {
+      queueMicrotask(() => listener(value));
+    }
+  }
+
+  private dropConnection(): void {
+    const central = this.central;
+    this.central = null;
+    this.subscribers.clear();
+    if (central) queueMicrotask(central.onDisconnected);
+  }
+}
+
+let nextAddress = 1;
+
+/** A unique Bluetooth address for a fake peripheral. */
+export function fakeAddress(): string {
+  const n = nextAddress++;
+  return `C0:FF:EE:00:00:${n.toString(16).padStart(2, '0').toUpperCase()}`;
+}

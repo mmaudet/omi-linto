@@ -1,0 +1,96 @@
+import { Linking } from 'react-native';
+
+import { canFindDevice, type DeviceState, type EngineCommands } from '@/engine';
+import { Body, Button, Card, Heading, Problem, Screen } from '@/ui/components';
+import { useEngine, useEngineState } from '@/ui/engine';
+import { useStrings, type Strings } from '@/ui/strings';
+
+type DeviceStrings = Strings['device'];
+
+export default function DeviceScreen() {
+  const { device } = useEngineState();
+  const { commands } = useEngine();
+  const strings = useStrings().device;
+  return (
+    <Screen>
+      <Content device={device} commands={commands} strings={strings} />
+    </Screen>
+  );
+}
+
+interface Props {
+  readonly device: DeviceState;
+  readonly commands: EngineCommands;
+  readonly strings: DeviceStrings;
+}
+
+function Content({ device, commands, strings }: Props) {
+  switch (device.bluetoothAccess) {
+    case 'unknown':
+      return <Body muted>{strings.checking}</Body>;
+    case 'notGranted':
+      return (
+        <Card>
+          <Heading>{strings.accessTitle}</Heading>
+          <Body>{strings.accessExplanation}</Body>
+          <Button label={strings.accessContinue} onPress={() => void commands.requestBluetoothAccess()} />
+        </Card>
+      );
+    case 'blocked':
+      return (
+        <Card>
+          <Heading>{strings.accessTitle}</Heading>
+          <Body>{strings.accessBlocked}</Body>
+          <Button label={strings.openSettings} onPress={() => void Linking.openSettings()} />
+        </Card>
+      );
+    case 'granted':
+      return (
+        <>
+          {device.paired && <PairedDevice device={device} strings={strings} />}
+          {device.bluetooth === 'off' && <Body>{strings.bluetoothOff}</Body>}
+          {device.bluetooth === 'unsupported' && <Body>{strings.bluetoothUnsupported}</Body>}
+          {device.problem && <Problem>{strings.problem[device.problem]}</Problem>}
+          {canFindDevice(device) && <FindDevice device={device} commands={commands} strings={strings} />}
+        </>
+      );
+  }
+}
+
+function PairedDevice({ device, strings }: Omit<Props, 'commands'>) {
+  return (
+    <Card>
+      <Heading>{device.paired?.name ?? strings.unnamed}</Heading>
+      <Body announceChanges>{strings.connection[device.connection]}</Body>
+      {device.connection === 'connected' && (
+        <Body announceChanges>
+          {device.batteryLevel === null ? strings.batteryUnknown : strings.battery(device.batteryLevel)}
+        </Body>
+      )}
+    </Card>
+  );
+}
+
+function FindDevice({ device, commands, strings }: Props) {
+  return (
+    <>
+      <Button
+        label={device.scanning ? strings.searching : strings.find}
+        busy={device.scanning}
+        disabled={device.scanning}
+        onPress={() => void commands.startScan()}
+      />
+      {device.nearby.length > 0 && <Heading>{strings.found}</Heading>}
+      {device.nearby.map((nearby) => (
+        <Card key={nearby.id}>
+          <Body>{nearby.name ?? strings.unnamed}</Body>
+          <Button
+            label={strings.pair}
+            accessibilityLabel={strings.pairLabel(nearby.name ?? strings.unnamed)}
+            onPress={() => void commands.pair(nearby.id)}
+          />
+        </Card>
+      ))}
+    </>
+  );
+}
