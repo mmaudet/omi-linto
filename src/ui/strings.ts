@@ -43,6 +43,8 @@ const en = {
     state: {
       inProgress: 'In progress',
       pending: 'Pending',
+      transcribed: 'Transcribed',
+      failed: 'Not transcribed',
     },
     durationAndState: (length: string, state: string) => `${length} · ${state}`,
     durationAndStateLabel: (length: string, state: string) => `${length}, ${state}`,
@@ -60,6 +62,16 @@ const en = {
     noAudio: 'This Conversation has no audio.',
     callExplanation:
       'A Call holds only what the Device heard during the phone call, usually your side of it, since no app can record the call itself.',
+    transcript: 'Transcript',
+    transcriptPending: 'Its Transcript will appear here once LinTO has transcribed it.',
+    transcriptNeedsToken: 'Enter your LinTO token in Settings to have it transcribed.',
+    transcriptFailed: 'This Conversation could not be transcribed.',
+    transcriptEmpty: 'LinTO found no speech in this Conversation.',
+    transcriptUnreadable: 'The app could not read the Transcript.',
+    speaker: (number: number) => `Speaker ${number}`,
+    segment: (speaker: string, start: string, end: string) => `${speaker} · ${start} – ${end}`,
+    segmentLabel: (speaker: string, start: string, end: string, text: string) =>
+      `${speaker}, from ${start} to ${end}: ${text}`,
   },
   player: {
     play: 'Play',
@@ -142,6 +154,23 @@ const en = {
       'The Phone permission is blocked. Allow it for this app in the phone settings, then turn call detection on.',
     openSettings: 'Open settings',
     version: (version: string) => `Version ${version}`,
+    linTo: 'LinTO transcription',
+    linToNone:
+      'Conversations wait as pending until you enter your LinTO token, which you create in LinTO Studio. The app keeps it in the phone’s secure storage only.',
+    linToKept: 'Each Conversation goes to LinTO once it closes, and its Transcript comes back here.',
+    linToRefused: 'LinTO no longer accepts the token: it may have expired or been revoked. Enter a new one.',
+    linToQuota:
+      'LinTO refused audio for your organization’s quota. No more audio goes to LinTO until you enter the token again.',
+    linToToken: 'LinTO token',
+    linToSave: 'Check and save',
+    linToRemove: 'Remove the token',
+    tokenCheck: {
+      accepted: 'LinTO accepted the token.',
+      refused: 'LinTO refused this token. Check that you copied it whole.',
+      unreachable: 'LinTO could not be reached. Check the network, then try again.',
+      failed: 'LinTO did not answer as expected. Try again later.',
+      notKept: 'The phone could not keep the token. Try again.',
+    },
   },
 };
 
@@ -162,6 +191,8 @@ const fr: Strings = {
     state: {
       inProgress: 'En cours',
       pending: 'En attente',
+      transcribed: 'Transcrite',
+      failed: 'Non transcrite',
     },
     durationAndState: (length: string, state: string) => `${length} · ${state}`,
     durationAndStateLabel: (length: string, state: string) => `${length}, ${state}`,
@@ -179,6 +210,16 @@ const fr: Strings = {
     noAudio: 'Cette conversation n’a pas d’audio.',
     callExplanation:
       'Un appel ne contient que ce que l’appareil a entendu pendant l’appel téléphonique, en général votre côté de l’échange, car aucune application ne peut enregistrer l’appel lui-même.',
+    transcript: 'Transcription',
+    transcriptPending: 'Sa transcription apparaîtra ici une fois que LinTO l’aura transcrite.',
+    transcriptNeedsToken: 'Saisissez votre jeton LinTO dans les paramètres pour la faire transcrire.',
+    transcriptFailed: 'Cette conversation n’a pas pu être transcrite.',
+    transcriptEmpty: 'LinTO n’a trouvé aucune parole dans cette conversation.',
+    transcriptUnreadable: 'L’application n’a pas pu lire la transcription.',
+    speaker: (number: number) => `Locuteur ${number}`,
+    segment: (speaker: string, start: string, end: string) => `${speaker} · ${start} – ${end}`,
+    segmentLabel: (speaker: string, start: string, end: string, text: string) =>
+      `${speaker}, de ${start} à ${end} : ${text}`,
   },
   player: {
     play: 'Lire',
@@ -264,6 +305,23 @@ const fr: Strings = {
       'L’autorisation Téléphone est bloquée. Autorisez-la pour cette application dans les paramètres du téléphone, puis activez la détection des appels.',
     openSettings: 'Ouvrir les paramètres',
     version: (version: string) => `Version ${version}`,
+    linTo: 'Transcription LinTO',
+    linToNone:
+      'Les conversations restent en attente jusqu’à ce que vous saisissiez votre jeton LinTO, que vous créez dans LinTO Studio. L’application le garde uniquement dans le stockage sécurisé du téléphone.',
+    linToKept: 'Chaque conversation part chez LinTO dès qu’elle se termine, et sa transcription revient ici.',
+    linToRefused: 'LinTO n’accepte plus le jeton : il a peut-être expiré ou été révoqué. Saisissez-en un nouveau.',
+    linToQuota:
+      'LinTO a refusé de l’audio à cause du quota de votre organisation. Plus aucun audio ne part chez LinTO tant que vous n’avez pas saisi à nouveau le jeton.',
+    linToToken: 'Jeton LinTO',
+    linToSave: 'Vérifier et enregistrer',
+    linToRemove: 'Supprimer le jeton',
+    tokenCheck: {
+      accepted: 'LinTO a accepté le jeton.',
+      refused: 'LinTO a refusé ce jeton. Vérifiez que vous l’avez copié en entier.',
+      unreachable: 'LinTO est injoignable. Vérifiez le réseau, puis réessayez.',
+      failed: 'LinTO n’a pas répondu comme prévu. Réessayez plus tard.',
+      notKept: 'Le téléphone n’a pas pu garder le jeton. Réessayez.',
+    },
   },
 };
 

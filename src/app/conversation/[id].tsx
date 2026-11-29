@@ -5,8 +5,11 @@ import { Body, Heading, Screen } from '@/ui/components';
 import { durationAndState } from '@/ui/duration-and-state';
 import { useEngineState } from '@/ui/engine';
 import { useDateTimeFormatter, useStrings } from '@/ui/strings';
+import { Transcript } from '@/ui/transcript';
 
-/** A Conversation: when it started, how long it lasts, where it stands, and its audio once it is closed. */
+/**
+ * A Conversation: when it started, how long it lasts, where it stands, and its audio and Transcript once it is closed.
+ */
 export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { conversations } = useEngineState();
@@ -35,6 +38,7 @@ export default function ConversationScreen() {
           {conversation.state === 'inProgress' ? strings.conversation.audioOnceClosed : strings.conversation.noAudio}
         </Body>
       )}
+      <Transcript conversation={conversation} />
     </Screen>
   );
 }

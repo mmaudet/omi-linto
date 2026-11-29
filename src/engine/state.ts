@@ -47,8 +47,31 @@ export interface DeviceState {
   readonly problem: DeviceProblem | null;
 }
 
-/** Where a Conversation stands: still going on, or closed and waiting for its transcription. */
-export type ConversationState = 'inProgress' | 'pending';
+/**
+ * Where a Conversation stands: still going on, closed and waiting for its transcription, transcribed, or failed, when
+ * LinTO could not transcribe its audio.
+ */
+export type ConversationState = 'inProgress' | 'pending' | 'transcribed' | 'failed';
+
+/** A continuous stretch of a Transcript spoken by one Speaker, with its times from the start of its Conversation. */
+export interface Segment {
+  /** The Speaker, numbered from 1 in the order the Speakers first speak in the Conversation. */
+  readonly speaker: number;
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly text: string;
+  /** The language LinTO detected, such as `en`, or null if it did not say. */
+  readonly language: string | null;
+}
+
+/** Where the user's LinTO token stands: none entered, kept, or refused by LinTO since it was entered. */
+export type LinToTokenState = 'none' | 'kept' | 'refused';
+
+export interface TranscriptionState {
+  readonly token: LinToTokenState;
+  /** Whether LinTO refused audio for the organization's quota: no more audio goes until the user enters a token. */
+  readonly quotaReached: boolean;
+}
 
 export interface Conversation {
   readonly id: number;
@@ -89,4 +112,5 @@ export interface EngineState {
   /** Newest first. */
   readonly conversations: readonly Conversation[];
   readonly settings: Settings;
+  readonly transcription: TranscriptionState;
 }

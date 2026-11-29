@@ -2,6 +2,7 @@ import { expect } from 'vitest';
 
 import { createEngine, type Engine } from '../src/engine';
 import { NodeFiles } from './adapters/node-files';
+import { NodeHttp } from './adapters/node-http';
 import { NodeSqliteDatabase } from './adapters/node-sqlite-database';
 import { createOnnxVoiceActivity } from './adapters/onnx-voice-activity';
 import { PendingWork } from './adapters/pending-work';
@@ -9,9 +10,12 @@ import { createWasmOpusDecoder } from './adapters/wasm-opus-decoder';
 import { FRAME_MS, type OpusFrames } from './fakes/audio';
 import { FakeBackgroundRuntime } from './fakes/fake-background-runtime';
 import { FakeBluetooth } from './fakes/fake-bluetooth';
+import { FakeConnectivity } from './fakes/fake-connectivity';
 import type { FakeDevice } from './fakes/fake-device';
+import type { FakeLinTo } from './fakes/fake-linto';
 import { FakeNotifications } from './fakes/fake-notifications';
 import type { FakeAccess } from './fakes/fake-permission';
+import { FakeSecureStorage } from './fakes/fake-secure-storage';
 import { FakeTelephony } from './fakes/fake-telephony';
 import { ManualTimers } from './fakes/manual-timers';
 import { MemoryLogger } from './fakes/memory-logger';
@@ -33,6 +37,12 @@ export interface TestEngineOptions {
   readonly notifications?: FakeNotifications;
   /** The phone's calls, with the Phone permission, to start the app again on the same phone. */
   readonly telephony?: FakeTelephony;
+  /** The LinTO server that the engine's calls to LinTO reach; without one, they all fail, as without network. */
+  readonly linTo?: FakeLinTo;
+  /** The phone's secure storage, to start the app again on the same phone. */
+  readonly secureStorage?: FakeSecureStorage;
+  /** Whether the phone reaches the internet, to start the app again on the same phone. */
+  readonly connectivity?: FakeConnectivity;
   /** When the engine starts, in milliseconds since the Unix epoch. */
   readonly startAt?: number;
 }
@@ -57,6 +67,8 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
   const background = new FakeBackgroundRuntime(notifications.permission);
   const telephony = options.telephony ?? new FakeTelephony(options.callAccess ?? 'notAsked');
   telephony.useClock(timers);
+  const secureStorage = options.secureStorage ?? new FakeSecureStorage();
+  const connectivity = options.connectivity ?? new FakeConnectivity();
   const engine = createEngine({
     deviceLink: bluetooth,
     timers,
@@ -69,6 +81,9 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
     notifications,
     background,
     callEvents: telephony,
+    secureStorage,
+    connectivity,
+    http: new NodeHttp(files, work, options.linTo?.origin ?? null),
   });
   await engine.start();
 
@@ -99,7 +114,18 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
   function restart(): Promise<TestEngine> {
     bluetooth.appStopped();
     telephony.appStopped();
-    return createTestEngine({ ...options, database, files, bluetooth, notifications, telephony, startAt: timers.now() });
+    connectivity.appStopped();
+    return createTestEngine({
+      ...options,
+      database,
+      files,
+      bluetooth,
+      notifications,
+      telephony,
+      secureStorage,
+      connectivity,
+      startAt: timers.now(),
+    });
   }
 
   return {
@@ -112,6 +138,8 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
     notifications,
     background,
     telephony,
+    secureStorage,
+    connectivity,
     play,
     catchUp,
     restart,
@@ -128,6 +156,8 @@ export interface TestEngine {
   readonly telephony: FakeTelephony;
   readonly database: NodeSqliteDatabase;
   readonly files: NodeFiles;
+  readonly secureStorage: FakeSecureStorage;
+  readonly connectivity: FakeConnectivity;
   play(device: FakeDevice, frames: OpusFrames): Promise<void>;
   catchUp(): Promise<void>;
   restart(): Promise<TestEngine>;

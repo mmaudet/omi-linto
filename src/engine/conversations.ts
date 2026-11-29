@@ -34,6 +34,8 @@ function stateOf(row: ConversationRow): ConversationState {
   switch (row.state) {
     case 'inProgress':
     case 'pending':
+    case 'transcribed':
+    case 'failed':
       return row.state;
     default:
       throw new Error(`Conversation ${row.id} has an unknown state: ${row.state}`);

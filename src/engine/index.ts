@@ -7,6 +7,10 @@ export type { Engine, EngineCommands, EnginePorts } from './engine';
 export type { Advertisement, DeviceLink, LinkConnection, PendingConnection, Unsubscribe } from './device-link';
 export type { BackgroundRuntime, CaptureState } from './background-runtime';
 export type { CallEvent, CallEvents } from './call-events';
+export type { Connectivity } from './connectivity';
+export type { FormField, Http, HttpRequest, HttpResponse } from './http';
+export type { TokenCheck } from './linto';
+export type { SecureStorage } from './secure-storage';
 export type {
   Access,
   BluetoothAccess,
@@ -18,11 +22,14 @@ export type {
   DeviceProblem,
   DeviceState,
   EngineState,
+  LinToTokenState,
   NearbyDevice,
   NotificationAccess,
   PairedDevice,
   RetrievalState,
+  Segment,
   Settings,
+  TranscriptionState,
 } from './state';
 export type { Clock } from './clock';
 export type { Database, SqlRow, SqlValue } from './database';

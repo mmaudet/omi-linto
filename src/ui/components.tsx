@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Switch as NativeSwitch, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Switch as NativeSwitch, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { usePalette } from './theme';
 
@@ -155,6 +155,40 @@ export function Switch({ label, value, onChange }: SwitchProps) {
   );
 }
 
+interface SecretFieldProps {
+  readonly label: string;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+}
+
+/**
+ * A line of text the user types under its label, such as a token: hidden as it is typed, and kept out of the
+ * keyboard's suggestions and autofill. The screen reader says the label as the field's name.
+ */
+export function SecretField({ label, value, onChange }: SecretFieldProps) {
+  const palette = usePalette();
+  return (
+    <View style={styles.textField}>
+      <Text style={[styles.body, styles.radioGroupLabel, { color: palette.text }]}>{label}</Text>
+      <TextInput
+        accessibilityLabel={label}
+        value={value}
+        onChangeText={onChange}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="off"
+        importantForAutofill="no"
+        style={[
+          styles.body,
+          styles.textInput,
+          { color: palette.text, borderColor: palette.border, backgroundColor: palette.surface },
+        ]}
+      />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: {
     flexGrow: 1,
@@ -226,5 +260,14 @@ const styles = StyleSheet.create({
   switchLabel: {
     flex: 1,
     fontWeight: '600',
+  },
+  textField: {
+    gap: 4,
+  },
+  textInput: {
+    minHeight: 48,
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: 12,
   },
 });

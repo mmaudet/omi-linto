@@ -6,6 +6,7 @@ import { createCallDetection } from './call-detection';
 import type { CallEvents } from './call-events';
 import { createCapture } from './capture';
 import type { Clock } from './clock';
+import type { Connectivity } from './connectivity';
 import { createConversations } from './conversations';
 import { migrate, type Database } from './database';
 import { createDeviceController, initialDeviceState } from './device';
@@ -13,16 +14,20 @@ import type { DeviceLink } from './device-link';
 import { reasonOf } from './errors';
 import type { Files } from './files';
 import { createHeldAudio } from './held-audio';
+import type { Http } from './http';
+import type { TokenCheck } from './linto';
 import type { Logger } from './logger';
 import type { Notifications } from './notifications';
 import { shareDecoder, type OpusDecoder } from './opus';
 import { createRetrieval } from './retrieval';
 import { createRetrievedAudio } from './retrieved-audio';
+import type { SecureStorage } from './secure-storage';
 import { createSettings, initialSettings, type SilenceDuration } from './settings';
-import type { EngineState } from './state';
+import type { EngineState, Segment } from './state';
 import { createStore, type Store } from './store';
 import { createTimelineTime } from './timeline-time';
 import type { Timers } from './timers';
+import { createTranscription, initialTranscription } from './transcription';
 import type { VoiceActivity } from './voice-activity';
 
 export interface EnginePorts {
@@ -37,6 +42,9 @@ export interface EnginePorts {
   readonly notifications: Notifications;
   readonly background: BackgroundRuntime;
   readonly callEvents: CallEvents;
+  readonly secureStorage: SecureStorage;
+  readonly connectivity: Connectivity;
+  readonly http: Http;
 }
 
 export interface EngineCommands {
@@ -62,6 +70,13 @@ export interface EngineCommands {
    * app has it; the UI explains why before. It stays off if the user refuses. Turning it off ends a call going on.
    */
   setCallDetection(on: boolean): Promise<void>;
+  /**
+   * Checks the LinTO token with LinTO and, if LinTO accepts it, keeps it in secure storage in place of the one kept:
+   * the closed Conversations are then transcribed with it. Resolves with what the check found.
+   */
+  setLinToToken(token: string): Promise<TokenCheck>;
+  /** Forgets the LinTO token: Conversations then wait as pending. */
+  removeLinToToken(): Promise<void>;
 }
 
 export interface Engine {
@@ -73,6 +88,8 @@ export interface Engine {
   start(): Promise<void>;
   getState(): EngineState;
   subscribe(listener: () => void): () => void;
+  /** The Transcript of a Conversation, Segment by Segment in order: empty until it is transcribed. */
+  readTranscript(conversationId: number): Promise<readonly Segment[]>;
   readonly commands: EngineCommands;
 }
 
@@ -84,6 +101,7 @@ export function createEngine(ports: EnginePorts): Engine {
     callAccess: 'unknown',
     conversations: [],
     settings: initialSettings,
+    transcription: initialTranscription,
   });
   const notificationAccess = slice(store, 'notificationAccess');
   const callAccess = slice(store, 'callAccess');
@@ -120,6 +138,7 @@ export function createEngine(ports: EnginePorts): Engine {
       stopCapture();
     };
   });
+  const transcription = createTranscription(ports, slice(store, 'transcription'), slice(store, 'conversations'));
   watchBatteryLevel(ports, slice(store, 'device'));
   keepCaptureRunning(ports, store);
 
@@ -160,9 +179,14 @@ export function createEngine(ports: EnginePorts): Engine {
       // The Device first: reconnecting to it does not wait on notifications.
       await device.start();
       await checkNotificationAccess();
+      // Capture goes on without transcription, should it fail to start.
+      await transcription.start().catch((error: unknown) => {
+        ports.logger.write({ level: 'error', event: 'transcription.startFailed', details: { reason: reasonOf(error) } });
+      });
     },
     getState: store.get,
     subscribe: store.subscribe,
+    readTranscript: transcription.transcriptOf,
     commands: {
       checkBluetoothAccess: device.checkBluetoothAccess,
       requestBluetoothAccess: device.requestBluetoothAccess,
@@ -192,6 +216,8 @@ export function createEngine(ports: EnginePorts): Engine {
         await settings.setCallDetection(on);
         await followCalls();
       },
+      setLinToToken: transcription.setToken,
+      removeLinToToken: transcription.removeToken,
     },
   };
 }

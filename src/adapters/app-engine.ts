@@ -8,8 +8,11 @@ import { androidNotifications } from './android-notifications';
 import { mediaCodecOpusDecoder, onnxVoiceActivity } from './audio-module';
 import { createBlePlxDeviceLink } from './ble-plx-device-link';
 import { captureService } from './capture-service';
+import { expoConnectivity } from './expo-connectivity';
 import { createExpoFiles } from './expo-files';
+import { expoSecureStorage } from './expo-secure-storage';
 import { createExpoSqliteDatabase } from './expo-sqlite-database';
+import { createFetchHttp } from './fetch-http';
 import { createFileLogger } from './file-logger';
 import { systemClock } from './system-clock';
 import { createWakefulTimers } from './wakeful-timers';
@@ -23,18 +26,22 @@ let engine: Engine | null = null;
 export function appEngine(): Engine {
   if (!engine) {
     const logger = createFileLogger();
+    const files = createExpoFiles();
     const created = createEngine({
       deviceLink: createBlePlxDeviceLink(new BleManager()),
       timers: createWakefulTimers(),
       clock: systemClock,
       logger,
       database: createExpoSqliteDatabase(),
-      files: createExpoFiles(),
+      files,
       opusDecoder: mediaCodecOpusDecoder,
       voiceActivity: onnxVoiceActivity,
       notifications: androidNotifications,
       background: captureService,
       callEvents: androidCallEvents,
+      secureStorage: expoSecureStorage,
+      connectivity: expoConnectivity,
+      http: createFetchHttp(files),
     });
     created.start().catch((error: unknown) => {
       logger.write({ level: 'error', event: 'engine.startFailed', details: { reason: reasonOf(error) } });

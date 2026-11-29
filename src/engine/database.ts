@@ -58,6 +58,35 @@ const MIGRATIONS: readonly (readonly string[])[] = [
       opus BLOB NOT NULL
     )`,
   ],
+  [
+    // The job queue that runs the app's network work, one job of each kind per Conversation; for now, its Batch
+    // transcription (`transcription`). linto_conversation is its LinTO conversation once its audio is sent, sent_at when
+    // it was sent, attempts the failures in a row, and run_after when the job may run next.
+    `CREATE TABLE jobs (
+      id INTEGER PRIMARY KEY,
+      kind TEXT NOT NULL,
+      conversation_id INTEGER NOT NULL,
+      linto_conversation TEXT,
+      sent_at INTEGER,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      run_after INTEGER NOT NULL DEFAULT 0,
+      UNIQUE (kind, conversation_id)
+    )`,
+    // The LinTO conversation that a Conversation's transcription left in the user's organization, to delete it later.
+    'ALTER TABLE conversations ADD COLUMN linto_conversation TEXT',
+    // Each transcribed Conversation's Transcript, Segment by Segment in order: its Speaker's number, its times from the
+    // Conversation's start, and the language LinTO detected.
+    `CREATE TABLE segments (
+      conversation_id INTEGER NOT NULL,
+      position INTEGER NOT NULL,
+      speaker INTEGER NOT NULL,
+      start_ms INTEGER NOT NULL,
+      end_ms INTEGER NOT NULL,
+      text TEXT NOT NULL,
+      language TEXT,
+      PRIMARY KEY (conversation_id, position)
+    )`,
+  ],
 ];
 
 /** Brings the database to the current schema, each migration in a transaction of its own. */
