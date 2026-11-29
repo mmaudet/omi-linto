@@ -4,6 +4,7 @@ import type { Notice, Notifications } from '@/engine';
 import { currentStrings } from '@/ui/strings';
 
 import { notificationsEnabled, showNotice, type NotificationContent } from '../../modules/background';
+import { requestPermission } from './android-permissions';
 
 /** Android asks the user for notifications from Android 13 (API 33); before, they are on unless turned off. */
 const NOTIFICATIONS_PERMISSION_API = 33;
@@ -18,9 +19,7 @@ export const androidNotifications: Notifications = {
     if (notificationsEnabled()) return 'granted';
     // Before Android 13, notifications turned off come back on only in the phone's settings.
     if (Number(Platform.Version) < NOTIFICATIONS_PERMISSION_API) return 'blocked';
-    const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
-    if (result === PermissionsAndroid.RESULTS.GRANTED) return 'granted';
-    return result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN ? 'blocked' : 'notGranted';
+    return requestPermission(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
   },
 
   async show(notice) {

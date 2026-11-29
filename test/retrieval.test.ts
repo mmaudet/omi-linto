@@ -3,16 +3,17 @@ import { describe, expect, it } from 'vitest';
 import { audioOf } from './audio-file';
 import { durationOf, indexOfRun, silence, speech, SPEECH_END_MS, SPEECH_START_MS, type OpusFrames } from './fakes/audio';
 import type { FakeDevice, FakeDeviceOptions } from './fakes/fake-device';
-import { around, createTestEngine, scanAndPair, type TestEngine } from './harness';
+import {
+  around,
+  closedConversation,
+  createTestEngine,
+  RECORD_TIME_TOLERANCE_MS,
+  scanAndPair,
+  type TestEngine,
+} from './harness';
 
 /** The shortest silence the user can choose: Conversations close sooner, so the tests play less audio. */
 const SILENCE_DURATION_MS = 30_000;
-
-/**
- * The Device writes the time of each record in whole seconds, once the record is full: the Conversations it kept are
- * dated to this precision.
- */
-const RECORD_TIME_TOLERANCE_MS = 1_000;
 
 /** How long the phone waits for each answer of the Device before it gives up. */
 const REPLY_TIMEOUT_MS = 10_000;
@@ -45,13 +46,7 @@ async function hearWhileApart(
 
 /** The Conversation of the speech fixture, closed, when the Device began to hear the fixture at `heardAt`. */
 function closedSpeechConversation(heardAt: number) {
-  return {
-    id: expect.any(Number),
-    startedAt: around(heardAt + SPEECH_START_MS, RECORD_TIME_TOLERANCE_MS),
-    durationMs: around(SPEECH_END_MS - SPEECH_START_MS),
-    state: 'pending',
-    audioUri: expect.any(String),
-  };
+  return closedConversation(heardAt + SPEECH_START_MS, SPEECH_END_MS - SPEECH_START_MS, RECORD_TIME_TOLERANCE_MS);
 }
 
 describe('Retrieval', () => {

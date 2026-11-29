@@ -94,23 +94,41 @@ export function createConversationAudio({ files, logger }: EnginePorts) {
    */
   function recordsOf(conversation: ConversationInProgress, frames: readonly AudioFrame[]): Uint8Array {
     const records: Uint8Array[] = [];
-    let writtenUntil = conversation.writtenUntil;
     for (const frame of frames) {
-      if (writtenUntil === null) {
+      if (conversation.writtenUntil === null) {
+        // Playback starts inside the first frame, or before it for a Call, which starts with its call.
         records.push(uint32(Math.max(0, ticksOf(conversation.startedAt - frame.start))));
-        writtenUntil = frame.start;
+        conversation.writtenUntil = Math.min(frame.start, conversation.startedAt);
       }
-      // Counted from the file's own length, so that rounding to whole packets does not add up from gap to gap.
-      const missing = Math.round((frame.start - writtenUntil) / SILENCE_MS);
-      if (missing > 0) {
-        records.push(silenceRecords(missing));
-        writtenUntil += missing * SILENCE_MS;
-      }
-      records.push(recordOf(frame.opus, frame.end - frame.start));
-      writtenUntil += frame.end - frame.start;
+      records.push(silenceUntil(conversation, frame.start), recordOf(frame.opus, frame.end - frame.start));
+      conversation.writtenUntil += frame.end - frame.start;
     }
-    conversation.writtenUntil = writtenUntil;
     return concat(records);
+  }
+
+  /**
+   * The silence that brings the Conversation's frames file to `until`, from where its records have got to: none before
+   * its first frame, or if they reach `until` already.
+   */
+  function silenceUntil(conversation: ConversationInProgress, until: number): Uint8Array {
+    const { writtenUntil } = conversation;
+    if (writtenUntil === null) return new Uint8Array(0);
+    // Counted from the file's own length, so that rounding to whole packets does not add up from gap to gap.
+    const missing = Math.round((until - writtenUntil) / SILENCE_MS);
+    if (missing <= 0) return new Uint8Array(0);
+    conversation.writtenUntil = writtenUntil + missing * SILENCE_MS;
+    return silenceRecords(missing);
+  }
+
+  /** Adds records to the Conversation's frames file. Once writing fails, the Conversation keeps no audio. */
+  async function write(conversation: ConversationInProgress, records: Uint8Array) {
+    if (records.length === 0 || conversation.failed) return;
+    try {
+      await files.append(framesFileOf(conversation.id), records);
+    } catch (error) {
+      conversation.failed = true;
+      logFailure('audio.writeFailed', conversation.id, error);
+    }
   }
 
   /** Writes the frames of the Conversation in progress that start before `until`. */
@@ -121,12 +139,7 @@ export function createConversationAudio({ files, logger }: EnginePorts) {
     const frames = next === -1 ? pending : pending.slice(0, next);
     pending = pending.slice(frames.length);
     if (frames.length === 0 || conversation.failed) return;
-    try {
-      await files.append(framesFileOf(conversation.id), recordsOf(conversation, frames));
-    } catch (error) {
-      conversation.failed = true;
-      logFailure('audio.writeFailed', conversation.id, error);
-    }
+    await write(conversation, recordsOf(conversation, frames));
   }
 
   /**
@@ -176,6 +189,9 @@ export function createConversationAudio({ files, logger }: EnginePorts) {
       const conversation = current;
       if (!conversation) return null;
       await keep(endedAt);
+      // Its file lasts as long as it, though the Device may have sent no audio since its last frame: a Call ends with
+      // its call.
+      await write(conversation, silenceUntil(conversation, endedAt));
       current = null;
       pending = pending.slice(-PRE_ROLL_FRAMES);
       if (!conversation.failed) return finish(conversation.id, endedAt - conversation.startedAt);

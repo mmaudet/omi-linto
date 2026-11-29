@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!--
+    The Phone permission, which the app asks for when the user turns call detection on: whether a phone call goes on.
+    The app never reads a call's number, the contacts or the call log.
+  -->
+  <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+</manifest>

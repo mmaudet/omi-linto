@@ -1,18 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { SPEECH_END_MS, SPEECH_START_MS, durationOf, excerpt, silence, speech } from './fakes/audio';
-import { around, createTestEngine, scanAndPair } from './harness';
-
-/** A closed Conversation with its audio, which started at `startedAt` and lasted `durationMs`, as Capture can tell. */
-function closedConversation(startedAt: number, durationMs: number) {
-  return {
-    id: expect.any(Number),
-    startedAt: around(startedAt),
-    durationMs: around(durationMs),
-    state: 'pending',
-    audioUri: expect.any(String),
-  };
-}
+import { around, closedConversation, createTestEngine, scanAndPair } from './harness';
 
 /** The Conversation of the speech fixture, closed, when Capture began to receive the fixture at `captureStart`. */
 function closedSpeechConversation(captureStart: number) {

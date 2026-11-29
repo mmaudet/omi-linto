@@ -24,6 +24,9 @@ export type BluetoothAccess = Access;
 /** Whether the phone lets the app show notifications. */
 export type NotificationAccess = Access;
 
+/** Whether the phone lets the app read the call state, which Android calls the Phone permission. */
+export type CallAccess = Access;
+
 /** Whether the phone's Bluetooth is on. `unknown` until the phone has said, or while it is changing. */
 export type BluetoothStatus = 'unknown' | 'on' | 'off' | 'unsupported';
 
@@ -49,17 +52,21 @@ export type ConversationState = 'inProgress' | 'pending';
 
 export interface Conversation {
   readonly id: number;
-  /** When its speech started, in milliseconds since the Unix epoch. */
+  /** When it started, in milliseconds since the Unix epoch: when its speech started, or for a Call when its call did. */
   readonly startedAt: number;
-  /** From its first speech to its last. While it is in progress: how long it has lasted so far, in whole seconds. */
+  /** From its start to its end. While it is in progress: how long it has lasted so far, in whole seconds. */
   readonly durationMs: number;
   readonly state: ConversationState;
   /** Where the UI finds its audio, to play it: null while it is in progress, or if its audio could not be kept. */
   readonly audioUri: string | null;
+  /** Whether it is a Call: it then covers a phone call, from the call's start to its end. */
+  readonly call: boolean;
 }
 
 export interface Settings {
   readonly silenceDurationMs: SilenceDuration;
+  /** Whether each phone call closes the Conversation in progress and becomes a Call of its own. */
+  readonly callDetection: boolean;
 }
 
 /**
@@ -76,6 +83,7 @@ export interface EngineState {
   readonly device: DeviceState;
   readonly retrieval: RetrievalState;
   readonly notificationAccess: NotificationAccess;
+  readonly callAccess: CallAccess;
   /** Newest first. */
   readonly conversations: readonly Conversation[];
   readonly settings: Settings;

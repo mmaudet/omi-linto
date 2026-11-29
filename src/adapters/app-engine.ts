@@ -3,6 +3,7 @@ import { BleManager } from 'react-native-ble-plx';
 
 import { createEngine, reasonOf, type Engine } from '@/engine';
 
+import { androidCallEvents } from './android-call-events';
 import { androidNotifications } from './android-notifications';
 import { mediaCodecOpusDecoder, onnxVoiceActivity } from './audio-module';
 import { createBlePlxDeviceLink } from './ble-plx-device-link';
@@ -33,15 +34,18 @@ export function appEngine(): Engine {
       voiceActivity: onnxVoiceActivity,
       notifications: androidNotifications,
       background: captureService,
+      callEvents: androidCallEvents,
     });
     created.start().catch((error: unknown) => {
       logger.write({ level: 'error', event: 'engine.startFailed', details: { reason: reasonOf(error) } });
     });
-    // The user may allow Bluetooth or notifications in the phone's settings while the app is in the background.
+    // The user may allow Bluetooth, notifications or the Phone permission in the phone's settings while the app is in
+    // the background.
     AppState.addEventListener('change', (state) => {
       if (state !== 'active') return;
       void created.commands.checkBluetoothAccess();
       void created.commands.checkNotificationAccess();
+      void created.commands.checkCallAccess();
     });
     engine = created;
   }

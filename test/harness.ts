@@ -12,6 +12,7 @@ import { FakeBluetooth } from './fakes/fake-bluetooth';
 import type { FakeDevice } from './fakes/fake-device';
 import { FakeNotifications } from './fakes/fake-notifications';
 import type { FakeAccess } from './fakes/fake-permission';
+import { FakeTelephony } from './fakes/fake-telephony';
 import { ManualTimers } from './fakes/manual-timers';
 import { MemoryLogger } from './fakes/memory-logger';
 
@@ -20,6 +21,8 @@ export interface TestEngineOptions {
   readonly bluetoothAccess?: FakeAccess;
   /** Where the app stands with the phone's notification permission when it starts; granted by default. */
   readonly notificationAccess?: FakeAccess;
+  /** Where the app stands with the phone's Phone permission when it starts; not asked by default. */
+  readonly callAccess?: FakeAccess;
   /** The app's database as an earlier run left it, to start the engine again after the app stopped. */
   readonly database?: NodeSqliteDatabase;
   /** The app's files as an earlier run left them, to start the engine again after the app stopped. */
@@ -28,6 +31,8 @@ export interface TestEngineOptions {
   readonly bluetooth?: FakeBluetooth;
   /** The phone's notifications, with their permission, to start the app again on the same phone. */
   readonly notifications?: FakeNotifications;
+  /** The phone's calls, with the Phone permission, to start the app again on the same phone. */
+  readonly telephony?: FakeTelephony;
   /** When the engine starts, in milliseconds since the Unix epoch. */
   readonly startAt?: number;
 }
@@ -50,6 +55,8 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
   const notifications = options.notifications ?? new FakeNotifications(options.notificationAccess ?? 'granted');
   // Android's foreground service ends with the app's process: each start finds none running.
   const background = new FakeBackgroundRuntime(notifications.permission);
+  const telephony = options.telephony ?? new FakeTelephony(options.callAccess ?? 'notAsked');
+  telephony.useClock(timers);
   const engine = createEngine({
     deviceLink: bluetooth,
     timers,
@@ -61,6 +68,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
     voiceActivity: await createOnnxVoiceActivity(work),
     notifications,
     background,
+    callEvents: telephony,
   });
   await engine.start();
 
@@ -90,10 +98,24 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
    */
   function restart(): Promise<TestEngine> {
     bluetooth.appStopped();
-    return createTestEngine({ ...options, database, files, bluetooth, notifications, startAt: timers.now() });
+    telephony.appStopped();
+    return createTestEngine({ ...options, database, files, bluetooth, notifications, telephony, startAt: timers.now() });
   }
 
-  return { engine, bluetooth, timers, logs, database, files, notifications, background, play, catchUp, restart };
+  return {
+    engine,
+    bluetooth,
+    timers,
+    logs,
+    database,
+    files,
+    notifications,
+    background,
+    telephony,
+    play,
+    catchUp,
+    restart,
+  };
 }
 
 export interface TestEngine {
@@ -103,6 +125,7 @@ export interface TestEngine {
   readonly logs: MemoryLogger;
   readonly notifications: FakeNotifications;
   readonly background: FakeBackgroundRuntime;
+  readonly telephony: FakeTelephony;
   readonly database: NodeSqliteDatabase;
   readonly files: NodeFiles;
   play(device: FakeDevice, frames: OpusFrames): Promise<void>;
@@ -127,6 +150,27 @@ export function around(expected: number, toleranceMs = TOLERANCE_MS) {
     (actual: unknown) => typeof actual === 'number' && Math.abs(actual - expected) <= toleranceMs,
     `within ${toleranceMs} ms of ${expected}`,
   );
+}
+
+/**
+ * The Device writes the time of each record in whole seconds, once the record is full: the Conversations cut from
+ * retrieved audio are dated to this precision.
+ */
+export const RECORD_TIME_TOLERANCE_MS = 1_000;
+
+/**
+ * A closed Conversation with its audio, not a Call, which started at `startedAt` and lasted `durationMs`, as Capture
+ * can tell, or for its start to `startTolerance`.
+ */
+export function closedConversation(startedAt: number, durationMs: number, startTolerance?: number) {
+  return {
+    id: expect.any(Number),
+    startedAt: around(startedAt, startTolerance),
+    durationMs: around(durationMs),
+    state: 'pending',
+    audioUri: expect.any(String),
+    call: false,
+  };
 }
 
 /** What the user does on the Device screen: scan, then pair the Device found. */

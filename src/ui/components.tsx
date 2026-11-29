@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Switch as NativeSwitch, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { usePalette } from './theme';
 
@@ -127,6 +127,34 @@ export function RadioGroup<T extends string | number>({ label, options, value, o
   );
 }
 
+interface SwitchProps {
+  readonly label: string;
+  readonly value: boolean;
+  readonly onChange: (value: boolean) => void;
+}
+
+/** A setting the user turns on or off, read by the screen reader as a switch named by its label. */
+export function Switch({ label, value, onChange }: SwitchProps) {
+  const palette = usePalette();
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: value }}
+      onPress={() => onChange(!value)}
+      style={({ pressed }) => [styles.switch, { opacity: pressed ? 0.8 : 1 }]}
+    >
+      <Text style={[styles.body, styles.switchLabel, { color: palette.text }]}>{label}</Text>
+      <NativeSwitch
+        value={value}
+        onValueChange={onChange}
+        trackColor={{ false: palette.border, true: palette.primary }}
+        importantForAccessibility="no-hide-descendants"
+      />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: {
     flexGrow: 1,
@@ -188,5 +216,15 @@ const styles = StyleSheet.create({
     width: 12,
     height: 12,
     borderRadius: 6,
+  },
+  switch: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  switchLabel: {
+    flex: 1,
+    fontWeight: '600',
   },
 });

@@ -1,12 +1,15 @@
 import { keepCaptureRunning } from './background';
 import type { BackgroundRuntime } from './background-runtime';
 import { watchBatteryLevel } from './battery-alert';
+import { createCallDetection } from './call-detection';
+import type { CallEvents } from './call-events';
 import { createCapture } from './capture';
 import type { Clock } from './clock';
 import { createConversations } from './conversations';
 import { migrate, type Database } from './database';
 import { createDeviceController, initialDeviceState } from './device';
 import type { DeviceLink } from './device-link';
+import { reasonOf } from './errors';
 import type { Files } from './files';
 import type { Logger } from './logger';
 import type { Notifications } from './notifications';
@@ -30,6 +33,7 @@ export interface EnginePorts {
   readonly voiceActivity: VoiceActivity;
   readonly notifications: Notifications;
   readonly background: BackgroundRuntime;
+  readonly callEvents: CallEvents;
 }
 
 export interface EngineCommands {
@@ -48,12 +52,20 @@ export interface EngineCommands {
   closeConversation(): Promise<void>;
   /** Changes how long a silence closes the Conversation in progress after, the one going on included. */
   setSilenceDuration(duration: SilenceDuration): Promise<void>;
+  /** Reads the Phone permission again, for when the user may have changed it in the phone's settings. */
+  checkCallAccess(): Promise<void>;
+  /**
+   * Turns call detection on or off. Turning it on shows the system's dialog for the Phone permission first, unless the
+   * app has it; the UI explains why before. It stays off if the user refuses. Turning it off ends a call going on.
+   */
+  setCallDetection(on: boolean): Promise<void>;
 }
 
 export interface Engine {
   /**
-   * Opens the database, then reads where the phone stands (Bluetooth access and status, notification access),
-   * before the UI shows anything that depends on it.
+   * Opens the database, then reads where the phone stands (the Phone permission, Bluetooth access and status,
+   * notification access), before the UI shows anything that depends on it, and follows the phone's calls if the user
+   * has call detection on.
    */
   start(): Promise<void>;
   getState(): EngineState;
@@ -66,16 +78,22 @@ export function createEngine(ports: EnginePorts): Engine {
     device: initialDeviceState,
     retrieval: null,
     notificationAccess: 'unknown',
+    callAccess: 'unknown',
     conversations: [],
     settings: initialSettings,
   });
   const notificationAccess = slice(store, 'notificationAccess');
+  const callAccess = slice(store, 'callAccess');
   const settings = createSettings(ports, slice(store, 'settings'));
   const silenceDuration = () => store.get().settings.silenceDurationMs;
   const conversations = createConversations(ports, slice(store, 'conversations'), silenceDuration);
   const openDecoder = shareDecoder(ports.opusDecoder);
   const capture = createCapture(ports, openDecoder, conversations);
-  const retrievedAudio = createRetrievedAudio(ports, openDecoder, conversations, silenceDuration);
+  const callDetection = createCallDetection(ports, async ({ inCall, at }) => {
+    capture.restartSpeech();
+    await (inCall ? conversations.callStarted(at) : conversations.callEnded(at));
+  });
+  const retrievedAudio = createRetrievedAudio(ports, openDecoder, conversations, silenceDuration, callDetection);
   const retrieval = createRetrieval(ports, slice(store, 'retrieval'), retrievedAudio);
   const device = createDeviceController(ports, slice(store, 'device'), (connection) => {
     const stopCapture = capture.start(connection);
@@ -93,11 +111,34 @@ export function createEngine(ports: EnginePorts): Engine {
     notificationAccess.update(() => access);
   }
 
+  async function checkCallAccess() {
+    const access = await ports.callEvents.checkAccess();
+    callAccess.update(() => access);
+  }
+
+  /** Follows the phone's calls if the user has call detection on, and still allows the Phone permission. */
+  async function followCalls() {
+    await checkCallAccess();
+    if (!store.get().settings.callDetection) {
+      await callDetection.stop();
+    } else if (store.get().callAccess === 'granted') {
+      callDetection.start();
+    } else {
+      // The user took the permission back in the phone's settings: detection stays off until they turn it on again.
+      await settings.setCallDetection(false);
+      await callDetection.stop();
+    }
+  }
+
   return {
     async start() {
       await migrate(ports.database);
       await settings.load();
       await conversations.load();
+      // Capture goes on without call detection, should it fail to start.
+      await followCalls().catch((error: unknown) => {
+        ports.logger.write({ level: 'error', event: 'call.startFailed', details: { reason: reasonOf(error) } });
+      });
       // The Device first: reconnecting to it does not wait on notifications.
       await device.start();
       await checkNotificationAccess();
@@ -121,6 +162,16 @@ export function createEngine(ports: EnginePorts): Engine {
       async setSilenceDuration(duration) {
         await settings.setSilenceDuration(duration);
         await conversations.silenceDurationChanged();
+      },
+      checkCallAccess,
+      async setCallDetection(on) {
+        if (on) {
+          const access = await ports.callEvents.requestAccess();
+          callAccess.update(() => access);
+          if (access !== 'granted') return;
+        }
+        await settings.setCallDetection(on);
+        await followCalls();
       },
     },
   };

@@ -1,4 +1,5 @@
 import { createAudioFeed } from './audio-feed';
+import type { CallDetection } from './call-detection';
 import type { Clock } from './clock';
 import { createConversations, type Conversations } from './conversations';
 import type { EnginePorts } from './engine';
@@ -38,15 +39,16 @@ interface NewestSinceStart {
 
 /**
  * The Offline recordings that Retrieval received: kept until the Retrieval has caught up, then cut into Conversations
- * at the times the Device recorded them, as Capture does with the audio it receives. They are cut apart from Capture's
- * audio, not yet on one Audio timeline with it (docs/adr/0005-one-audio-timeline.md), so that their Conversations and
- * Capture's can overlap.
+ * at the times the Device recorded them, as Capture does with the audio it receives, and at the phone calls' starts and
+ * ends. They are cut apart from Capture's audio, not yet on one Audio timeline with it
+ * (docs/adr/0005-one-audio-timeline.md), so that their Conversations and Capture's can overlap.
  */
 export function createRetrievedAudio(
   ports: EnginePorts,
   openDecoder: () => OpusDecoder,
   conversations: Conversations,
   silenceDuration: () => number,
+  callDetection: Pick<CallDetection, 'boundaries' | 'forgetBefore'>,
 ) {
   const { database, voiceActivity, logger } = ports;
   /** One cut at a time: each cuts the windows kept by the time it starts. */
@@ -91,8 +93,11 @@ export function createRetrievedAudio(
     return newest.retrievedAt - (newest.writtenAt - record.writtenAt);
   }
 
-  /** Cuts the windows kept into Conversations, then forgets them. */
-  async function cut() {
+  /**
+   * Cuts the windows kept into Conversations, then forgets them. The audio ends where the Retrieval that caught up
+   * started, `retrievedAt`: the Device had come back then.
+   */
+  async function cut(retrievedAt: number) {
     const windows = await windowsKept();
     if (windows.length === 0) return;
     // The Conversations of audio that happened earlier: they wait for silences by the audio's time.
@@ -102,6 +107,19 @@ export function createRetrievedAudio(
     const feed = createAudioFeed(cutter, voiceActivity);
     const decoder = openDecoder();
     const newest = await newestSinceStart(windows);
+    const boundaries = await callDetection.boundaries();
+
+    /** Splits the audio at the calls' starts and ends up to `until`, as Capture does when the phone tells them. */
+    async function splitAtCallsUntil(until: number) {
+      for (let next = boundaries[0]; next && next.at <= until; next = boundaries[0]) {
+        boundaries.shift();
+        // The silences that have lasted by then close their Conversations first.
+        time.advanceTo(next.at);
+        feed.restartSpeech();
+        await (next.inCall ? cutter.callStarted(next.at) : cutter.callEnded(next.at));
+      }
+    }
+
     let failures = 0;
     for (const window of windows) {
       for (const record of await recordsOf(window)) {
@@ -121,13 +139,17 @@ export function createRetrievedAudio(
         if (samples === 0) continue;
         feed.keepTime(endOf(record, newest), samples);
         for (const frame of frames) {
+          await splitAtCallsUntil(feed.endAfter(0));
           time.advanceTo(feed.endAfter(frame.samples.length));
           await feed.take(frame.opus, frame.samples);
         }
       }
     }
-    // The audio ends: speech cut off ends there, and the last Conversation closes once its silence has lasted.
+    // The audio ends: speech cut off ends there. A call that goes on is Capture's from there on, and the last
+    // Conversation closes once its silence has lasted.
     await cutter.captureEnded();
+    await splitAtCallsUntil(retrievedAt);
+    await cutter.callEnded(Math.max(retrievedAt, time.now()));
     time.advanceTo(time.now() + silenceDuration());
     await cutter.settled();
     // Should the app end before the windows are forgotten, the next cut would add their Conversations a second time.
@@ -161,15 +183,19 @@ export function createRetrievedAudio(
     },
 
     /**
-     * Cuts the windows kept into Conversations, once the Retrieval has caught up: the Device has then freed every
-     * window kept, so that none is needed any more to tell it where the phone stands.
+     * Cuts the windows kept into Conversations, once the Retrieval that started at `retrievedAt` has caught up: the
+     * Device has then freed every window kept, so that none is needed any more to tell it where the phone stands. The
+     * calls that ended before then are forgotten: no audio retrieved later falls in them.
      */
-    cutConversations(): Promise<void> {
-      return enqueue(() =>
-        cut().catch((error: unknown) => {
+    cutConversations(retrievedAt: number): Promise<void> {
+      return enqueue(async () => {
+        try {
+          await cut(retrievedAt);
+          await callDetection.forgetBefore(retrievedAt);
+        } catch (error) {
           logger.write({ level: 'error', event: 'retrieval.cutFailed', details: { reason: reasonOf(error) } });
-        }),
-      );
+        }
+      });
     },
   };
 }

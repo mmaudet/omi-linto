@@ -46,6 +46,8 @@ const en = {
     },
     durationAndState: (length: string, state: string) => `${length} · ${state}`,
     durationAndStateLabel: (length: string, state: string) => `${length}, ${state}`,
+    call: (details: string) => `Call · ${details}`,
+    callLabel: (details: string) => `Call, ${details}`,
     close: 'Close',
     closeLabel: 'Close the Conversation in progress',
     openLabel: (startedAt: string, durationAndState: string) => `${startedAt}, ${durationAndState}`,
@@ -56,6 +58,8 @@ const en = {
     missing: 'This Conversation no longer exists.',
     audioOnceClosed: 'Its audio can be played once the Conversation is closed.',
     noAudio: 'This Conversation has no audio.',
+    callExplanation:
+      'A Call holds only what the Device heard during the phone call, usually your side of it, since no app can record the call itself.',
   },
   player: {
     play: 'Play',
@@ -124,6 +128,17 @@ const en = {
   },
   settings: {
     silenceDuration: 'Close a Conversation after a silence of',
+    callDetection: 'Detect phone calls',
+    callDetectionExplanation:
+      'When a phone call starts, the Conversation in progress closes, and what the Device hears until the call ends becomes a Call.',
+    callAccessTitle: 'Phone permission',
+    callAccessExplanation:
+      'The app needs the Phone permission to know whether a call is going on. Android will now ask you to allow the app to make and manage phone calls: that is how it names this permission. The app never makes a call, and never reads numbers, contacts or the call log.',
+    callAccessContinue: 'Continue',
+    callAccessCancel: 'Not now',
+    callAccessBlocked:
+      'The Phone permission is blocked. Allow it for this app in the phone settings, then turn call detection on.',
+    openSettings: 'Open settings',
     version: (version: string) => `Version ${version}`,
   },
 };
@@ -148,6 +163,8 @@ const fr: Strings = {
     },
     durationAndState: (length: string, state: string) => `${length} · ${state}`,
     durationAndStateLabel: (length: string, state: string) => `${length}, ${state}`,
+    call: (details: string) => `Appel · ${details}`,
+    callLabel: (details: string) => `Appel, ${details}`,
     close: 'Terminer',
     closeLabel: 'Terminer la conversation en cours',
     openLabel: (startedAt: string, durationAndState: string) => `${startedAt}, ${durationAndState}`,
@@ -158,6 +175,8 @@ const fr: Strings = {
     missing: 'Cette conversation n’existe plus.',
     audioOnceClosed: 'Son audio pourra être écouté une fois la conversation terminée.',
     noAudio: 'Cette conversation n’a pas d’audio.',
+    callExplanation:
+      'Un appel ne contient que ce que l’appareil a entendu pendant l’appel téléphonique, en général votre côté de l’échange, car aucune application ne peut enregistrer l’appel lui-même.',
   },
   player: {
     play: 'Lire',
@@ -229,6 +248,17 @@ const fr: Strings = {
   },
   settings: {
     silenceDuration: 'Terminer une conversation après un silence de',
+    callDetection: 'Détecter les appels téléphoniques',
+    callDetectionExplanation:
+      'Quand un appel téléphonique commence, la conversation en cours se termine, et ce que l’appareil entend jusqu’à la fin de l’appel devient un appel.',
+    callAccessTitle: 'Autorisation Téléphone',
+    callAccessExplanation:
+      'L’application a besoin de l’autorisation Téléphone pour savoir si un appel est en cours. Android va maintenant vous demander d’autoriser l’application à passer et gérer des appels téléphoniques : c’est ainsi qu’il nomme cette autorisation. L’application ne passe jamais d’appel et ne lit jamais les numéros, les contacts ni le journal d’appels.',
+    callAccessContinue: 'Continuer',
+    callAccessCancel: 'Plus tard',
+    callAccessBlocked:
+      'L’autorisation Téléphone est bloquée. Autorisez-la pour cette application dans les paramètres du téléphone, puis activez la détection des appels.',
+    openSettings: 'Ouvrir les paramètres',
     version: (version: string) => `Version ${version}`,
   },
 };

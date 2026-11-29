@@ -9,6 +9,8 @@ import type { Store } from './store';
 interface ConversationInProgress {
   readonly id: number;
   readonly startedAt: number;
+  /** Whether it is a Call, which the call's end closes rather than a silence. */
+  readonly call: boolean;
   /** Where its latest speech ended, or null while its first speech goes on. */
   lastSpeechEnd: number | null;
   /** Cancels the close that waits for the silence to last; null while someone speaks. */
@@ -24,6 +26,7 @@ type ConversationRow = {
   ended_at: number | null;
   state: string;
   audio: string | null;
+  call: number;
 };
 
 /** The state a row holds, which this version of the app must know. */
@@ -39,7 +42,8 @@ function stateOf(row: ConversationRow): ConversationState {
 
 /**
  * Cuts the speech that Capture finds into Conversations, and keeps them in the database. A Conversation closes
- * once the silence after its last speech has lasted `silenceDuration()`. Times are milliseconds since the Unix epoch.
+ * once the silence after its last speech has lasted `silenceDuration()`, or at a phone call's start; the speech during
+ * the call is a Call, which the call's end closes. Times are milliseconds since the Unix epoch.
  */
 export function createConversations(
   ports: EnginePorts,
@@ -54,6 +58,8 @@ export function createConversations(
   let heardUntil = 0;
   /** Where the Conversation closed last ended; the next one starts no earlier. */
   let previousEnd = 0;
+  /** When the phone call going on started, or null while there is none: what opens during a call is a Call. */
+  let callStart: number | null = null;
   /** Runs each change after the previous one has finished, since changes wait on the database. */
   const serially = createQueue();
 
@@ -82,19 +88,29 @@ export function createConversations(
   }
 
   async function open(speechStart: number) {
-    // Speech that went on when the user closed the previous Conversation is found again a little after it began.
-    const startedAt = Math.max(speechStart, previousEnd);
+    // A Call starts with its call. Speech that went on when the previous Conversation closed is found again a little
+    // after it began.
+    const startedAt = Math.max(callStart ?? speechStart, previousEnd);
+    const call = callStart !== null;
     const [row] = await database.all<{ id: number }>(
-      'INSERT INTO conversations (started_at, state) VALUES (?, ?) RETURNING id',
-      [startedAt, 'inProgress' satisfies ConversationState],
+      'INSERT INTO conversations (started_at, state, call) VALUES (?, ?, ?) RETURNING id',
+      [startedAt, 'inProgress' satisfies ConversationState, call ? 1 : 0],
     );
     if (!row) throw new Error('The database did not return the new Conversation');
     audio.open(row.id, startedAt);
-    const conversation: Conversation = { id: row.id, startedAt, durationMs: 0, state: 'inProgress', audioUri: null };
+    const conversation: Conversation = {
+      id: row.id,
+      startedAt,
+      durationMs: 0,
+      state: 'inProgress',
+      audioUri: null,
+      call,
+    };
     store.update((conversations) => [conversation, ...conversations]);
     current = {
       id: row.id,
       startedAt,
+      call,
       lastSpeechEnd: null,
       cancelClose: null,
       stopCounting: countDuration(row.id, startedAt),
@@ -112,7 +128,7 @@ export function createConversations(
     ]);
   }
 
-  async function close(endedAt: number, reason: 'silence' | 'user') {
+  async function close(endedAt: number, reason: 'silence' | 'user' | 'call') {
     if (!current) return;
     const { id, startedAt } = current;
     const audioFile = await audio.close(endedAt);
@@ -131,7 +147,11 @@ export function createConversations(
 
   /** Where the Conversation in progress ends if it closes now: at its last speech, or here if someone is speaking. */
   function endNow(conversation: ConversationInProgress): number {
-    return speaking ? heardUntil : (conversation.lastSpeechEnd ?? conversation.startedAt);
+    return speaking ? heardUntil : lastSpeechEndOf(conversation);
+  }
+
+  function lastSpeechEndOf(conversation: ConversationInProgress): number {
+    return conversation.lastSpeechEnd ?? conversation.startedAt;
   }
 
   function stopWaitingForSilence(conversation: ConversationInProgress) {
@@ -151,7 +171,7 @@ export function createConversations(
 
   /** Closes the Conversation in progress once its silence has lasted long enough, or now if it already has. */
   async function closeAfterSilence() {
-    if (!current || speaking || current.lastSpeechEnd === null) return;
+    if (!current || current.call || speaking || current.lastSpeechEnd === null) return;
     stopWaitingForSilence(current);
     const end = current.lastSpeechEnd;
     const wait = end + silenceDuration() - clock.now();
@@ -183,7 +203,7 @@ export function createConversations(
           await saveClosed(row.id, endedAt, audioFile);
         }
         const rows = await database.all<ConversationRow>(
-          'SELECT id, started_at, ended_at, state, audio FROM conversations ORDER BY started_at DESC, id DESC',
+          'SELECT id, started_at, ended_at, state, audio, call FROM conversations ORDER BY started_at DESC, id DESC',
         );
         store.update(() =>
           rows.map((row) => ({
@@ -192,6 +212,7 @@ export function createConversations(
             durationMs: (row.ended_at ?? row.started_at) - row.started_at,
             state: stateOf(row),
             audioUri: uriOf(row.audio),
+            call: row.call === 1,
           })),
         );
       }),
@@ -200,8 +221,8 @@ export function createConversations(
       serially(async () => {
         speaking = true;
         // The close falls behind while the phone sleeps: speech that comes after the silence has lasted is not
-        // part of the Conversation that silence ended.
-        const silenceStart = current?.lastSpeechEnd ?? null;
+        // part of the Conversation that silence ended. No silence ends a Call.
+        const silenceStart = current && !current.call ? current.lastSpeechEnd : null;
         if (silenceStart !== null && at - silenceStart >= silenceDuration()) await close(silenceStart, 'silence');
         if (!current) {
           await open(at);
@@ -245,6 +266,31 @@ export function createConversations(
         if (!speaking) return;
         speaking = false;
         if (current) await endSpeech(current, heardUntil);
+      }),
+
+    /**
+     * A phone call starts at `at`: the Conversation in progress closes, at the call's start if someone is speaking,
+     * and what the Device hears until the call ends is a Call. Capture listens for speech afresh at the same time:
+     * speech that goes on opens the Call.
+     */
+    callStarted: (at: number) =>
+      serially(async () => {
+        if (callStart !== null) return;
+        callStart = at;
+        if (current) await close(speaking ? Math.max(at, current.startedAt) : lastSpeechEndOf(current), 'call');
+        speaking = false;
+      }),
+
+    /**
+     * The phone call ends at `at`, and so does its Call, though its last speech ended before. Capture listens for
+     * speech afresh at the same time: speech that goes on opens the next Conversation.
+     */
+    callEnded: (at: number) =>
+      serially(async () => {
+        if (callStart === null) return;
+        callStart = null;
+        if (current) await close(Math.max(at, speaking ? current.startedAt : lastSpeechEndOf(current)), 'call');
+        speaking = false;
       }),
 
     /** The user chose another silence duration: it applies to the silence going on too. */

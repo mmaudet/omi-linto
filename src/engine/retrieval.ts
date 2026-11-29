@@ -159,7 +159,7 @@ export function createRetrieval(
     }
     store.update(() => ({ status: 'caughtUp' }));
     logger.write({ level: 'info', event: 'retrieval.caughtUp', details: { records: next - first } });
-    await retrievedAudio.cutConversations();
+    await retrievedAudio.cutConversations(retrievedAt);
   }
 }
 

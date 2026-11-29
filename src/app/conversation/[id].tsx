@@ -27,6 +27,7 @@ export default function ConversationScreen() {
       <Body muted accessibilityLabel={details.label}>
         {details.text}
       </Body>
+      {conversation.call && <Body muted>{strings.conversation.callExplanation}</Body>}
       {conversation.audioUri ? (
         <AudioPlayer uri={conversation.audioUri} />
       ) : (

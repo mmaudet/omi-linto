@@ -41,6 +41,13 @@ const MIGRATIONS: readonly (readonly string[])[] = [
       PRIMARY KEY (ring, start_seq)
     )`,
   ],
+  [
+    // Whether each Conversation is a Call: 1 if it is, 0 if not.
+    'ALTER TABLE conversations ADD COLUMN call INTEGER NOT NULL DEFAULT 0',
+    // The phone calls that audio retrieved later may still fall in, by when each started and ended (null while it goes
+    // on): their times only, never a number or a contact.
+    'CREATE TABLE phone_calls (started_at INTEGER NOT NULL, ended_at INTEGER)',
+  ],
 ];
 
 /** Brings the database to the current schema, each migration in a transaction of its own. */
