@@ -18,6 +18,10 @@ const SILENCE_DURATION_MS = 30_000;
 /** How long the phone waits for each answer of the Device before it gives up. */
 const REPLY_TIMEOUT_MS = 10_000;
 
+/** How long the phone waits before it asks again a Device that is not ready, and how long it goes on asking. */
+const NOT_READY_RETRY_MS = 5_000;
+const NOT_READY_FOR_MS = 60_000;
+
 /** An engine paired with a Device, which closes each Conversation after the shortest silence. */
 async function pairedEngine(options?: FakeDeviceOptions) {
   const test = await createTestEngine();
@@ -202,6 +206,67 @@ describe('Retrieval', () => {
     const { conversations } = engine.getState();
     expect(conversations).toEqual([closedSpeechConversation(heardAt)]);
     expect(indexOfRun(heard, audioOf(conversations[0]).packets)).not.toBe(-1);
+  });
+
+  it('retrieves the Offline recordings of a Device not ready at first as soon as it is, in the same connection', async () => {
+    const test = await pairedEngine();
+    const { engine, device, timers, catchUp } = test;
+    const { heardAt } = await hearWhileApart(test);
+    device.answerNotReady();
+    device.comeBackInRange();
+    await catchUp();
+
+    device.becomeReady();
+    timers.advance(NOT_READY_RETRY_MS);
+    await catchUp();
+
+    expect(engine.getState().conversations).toEqual([closedSpeechConversation(heardAt)]);
+    expect(device.recordsKept).toBe(0);
+  });
+
+  it('shows that the Device is not ready for as long as it says so, and retrieves once it restarts', async () => {
+    // As the Device of #41 did, whose firmware frees records as it sends them.
+    const test = await pairedEngine({ custody: false });
+    const { engine, device, timers, catchUp } = test;
+    const { heardAt } = await hearWhileApart(test);
+    device.answerNotReady();
+    device.comeBackInRange();
+    await catchUp();
+    // Longer than the phone goes on asking.
+    for (let waited = 0; waited <= NOT_READY_FOR_MS; waited += NOT_READY_RETRY_MS) {
+      timers.advance(NOT_READY_RETRY_MS);
+      await catchUp();
+    }
+    const waiting = engine.getState().retrieval;
+
+    device.switchOff();
+    await catchUp();
+    device.switchOn();
+    await catchUp();
+
+    expect(waiting).toEqual({ status: 'notReady' });
+    expect(engine.getState().retrieval).toEqual({ status: 'caughtUp' });
+    expect(engine.getState().conversations).toEqual([closedSpeechConversation(heardAt)]);
+  });
+
+  it('stops asking a Device still not ready after a minute, since each wait keeps the phone awake', async () => {
+    const test = await pairedEngine();
+    const { engine, device, timers, catchUp } = test;
+    await hearWhileApart(test);
+    device.answerNotReady();
+    device.comeBackInRange();
+    await catchUp();
+    for (let waited = 0; waited <= NOT_READY_FOR_MS; waited += NOT_READY_RETRY_MS) {
+      timers.advance(NOT_READY_RETRY_MS);
+      await catchUp();
+    }
+
+    device.becomeReady();
+    timers.advance(NOT_READY_RETRY_MS);
+    await catchUp();
+
+    expect(engine.getState().retrieval).toEqual({ status: 'notReady' });
+    expect(engine.getState().conversations).toEqual([]);
   });
 
   it('stops the transfer of a window when the Device stops answering', async () => {

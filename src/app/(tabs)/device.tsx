@@ -95,8 +95,8 @@ function PairedDevice({ device, retrieval, strings }: Omit<Props, 'commands'> & 
 }
 
 /**
- * The Retrieval of the Device connected. The screen reader announces when it starts and when it has caught up, but
- * not each percentage, which changes too often to be spoken.
+ * The Retrieval of the Device connected. The screen reader announces when the Device is not ready and what to do,
+ * when the Retrieval starts and when it has caught up, but not each percentage, which changes too often to be spoken.
  */
 function RetrievalProgress({
   retrieval,
@@ -105,12 +105,24 @@ function RetrievalProgress({
   retrieval: NonNullable<RetrievalState>;
   strings: DeviceStrings;
 }) {
-  return (
-    <>
-      <Body announceChanges>{retrieval.status === 'retrieving' ? strings.retrieving : strings.caughtUp}</Body>
-      {retrieval.status === 'retrieving' && <Body muted>{strings.retrieved(retrieval.percent)}</Body>}
-    </>
-  );
+  switch (retrieval.status) {
+    case 'notReady':
+      return (
+        <>
+          <Body announceChanges>{strings.notReady}</Body>
+          <Body announceChanges>{strings.notReadyHint}</Body>
+        </>
+      );
+    case 'retrieving':
+      return (
+        <>
+          <Body announceChanges>{strings.retrieving}</Body>
+          <Body muted>{strings.retrieved(retrieval.percent)}</Body>
+        </>
+      );
+    case 'caughtUp':
+      return <Body announceChanges>{strings.caughtUp}</Body>;
+  }
 }
 
 /** Asks for notifications once the user has a Device: the persistent notification shows whether it captures. */

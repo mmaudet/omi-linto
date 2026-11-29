@@ -10,6 +10,7 @@ import {
   RECORD_BYTES,
   stopCommand,
   STORAGE_CONTROL,
+  STORAGE_NOT_READY,
   STORAGE_OK,
   STORAGE_OUT_OF_RANGE,
   STORAGE_SERVICE,
@@ -30,6 +31,14 @@ const WINDOW_RECORDS = 2_700;
 const SELF_FREEING_WINDOW_RECORDS = 270;
 /** How long the Retrieval waits for each answer of the Device before it gives up, until the next connection. */
 const REPLY_TIMEOUT_MS = 10_000;
+/**
+ * How long the Retrieval waits before it asks again a Device that is not ready, and how long it goes on asking: each
+ * wait keeps the phone awake, and at each question the firmware first waits up to 5 s for its SD card
+ * (STORAGE_SD_READY_TIMEOUT_MS in storage.c). The UI asks the user to restart a Device not ready for longer, as one
+ * needed after a disconnection in the middle of a transfer (#41).
+ */
+const NOT_READY_RETRY_MS = 5_000;
+const NOT_READY_FOR_MS = 60_000;
 
 /**
  * Retrieval: at each connection, the phone retrieves what the Device kept while they were apart, one window of
@@ -85,7 +94,33 @@ export function createRetrieval(
       return reply.info;
     }
 
-    const info = await askInfo();
+    /**
+     * Asks INFO until the Device is ready to answer it, while the state says that it is not, for NOT_READY_FOR_MS at
+     * most: then null, and the state goes on saying so until the Device disconnects.
+     */
+    async function askInfoWhenReady(): Promise<StorageInfo | null> {
+      let notReadySince: number | null = null;
+      for (;;) {
+        const reply = await ask(infoCommand());
+        if (reply.kind === 'info') {
+          if (notReadySince !== null) store.update(() => null);
+          return reply.info;
+        }
+        if (!acknowledged(reply, STORAGE_NOT_READY)) throw unexpected(reply);
+        if (notReadySince === null) {
+          notReadySince = clock.now();
+          store.update(() => ({ status: 'notReady' }));
+          logger.write({ level: 'warn', event: 'retrieval.notReady' });
+        } else if (clock.now() - notReadySince >= NOT_READY_FOR_MS) {
+          logger.write({ level: 'warn', event: 'retrieval.stillNotReady' });
+          return null;
+        }
+        await replies.expectNone(NOT_READY_RETRY_MS);
+      }
+    }
+
+    const info = await askInfoWhenReady();
+    if (!info) return;
     if (info.recordBytes !== RECORD_BYTES) {
       logger.write({ level: 'info', event: 'retrieval.unsupported', details: { recordBytes: info.recordBytes } });
       return;
@@ -98,9 +133,9 @@ export function createRetrieval(
     /** Tells the Device the phone has kept the records before `next`, so that it frees them. */
     async function advance(next: number) {
       const reply = await ask(advanceCommand(ringId, next));
-      if (reply.kind === 'ack' && reply.status === STORAGE_OK) return;
+      if (acknowledged(reply, STORAGE_OK)) return;
       // A Device that frees records as it sends them refuses to free them again: it has done so if it keeps none.
-      if (reply.kind === 'ack' && reply.status === STORAGE_OUT_OF_RANGE) {
+      if (acknowledged(reply, STORAGE_OUT_OF_RANGE)) {
         const latest = await askInfo();
         if (latest.ringId === ringId && next <= latest.readSeq) return;
       }
@@ -163,6 +198,11 @@ export function createRetrieval(
   }
 }
 
+/** Whether the Device answered a command with `status`. */
+function acknowledged(reply: StorageNotice, status: number): boolean {
+  return reply.kind === 'ack' && reply.status === status;
+}
+
 /** An answer that is not the one the command calls for. */
 function unexpected(reply: StorageNotice): Error {
   const status = 'status' in reply ? ` with status ${reply.status}` : '';
@@ -172,8 +212,23 @@ function unexpected(reply: StorageNotice): Error {
 /** The Device's answers, in the order they come, for the Retrieval to take one at a time. */
 function createReplies(timers: Timers) {
   const received: StorageNotice[] = [];
-  let waiting: { resolve(reply: StorageNotice): void; reject(error: Error): void; cancel(): void } | null = null;
+  let waiting: { resolve(reply: StorageNotice | null): void; reject(error: Error): void; cancel(): void } | null = null;
   let closed: Error | null = null;
+
+  /** The next answer, or null if none comes within `ms`; fails once the Device has disconnected. */
+  function nextWithin(ms: number): Promise<StorageNotice | null> {
+    if (closed) return Promise.reject(closed);
+    const reply = received.shift();
+    if (reply) return Promise.resolve(reply);
+    return new Promise((resolve, reject) => {
+      const cancel = timers.after(ms, () => {
+        waiting = null;
+        resolve(null);
+      });
+      waiting = { resolve, reject, cancel };
+    });
+  }
+
   return {
     push(value: Uint8Array) {
       const reply = readStorageNotice(value);
@@ -189,17 +244,16 @@ function createReplies(timers: Timers) {
     },
 
     /** The next answer, which fails if none comes in time, or once the Device has disconnected. */
-    next(): Promise<StorageNotice> {
-      if (closed) return Promise.reject(closed);
-      const reply = received.shift();
-      if (reply) return Promise.resolve(reply);
-      return new Promise((resolve, reject) => {
-        const cancel = timers.after(REPLY_TIMEOUT_MS, () => {
-          waiting = null;
-          reject(new Error('The Device did not answer'));
-        });
-        waiting = { resolve, reject, cancel };
-      });
+    async next(): Promise<StorageNotice> {
+      const reply = await nextWithin(REPLY_TIMEOUT_MS);
+      if (!reply) throw new Error('The Device did not answer');
+      return reply;
+    },
+
+    /** Lets `ms` pass, in which the Device, asked nothing, sends nothing; fails if it does, or once it disconnects. */
+    async expectNone(ms: number): Promise<void> {
+      const reply = await nextWithin(ms);
+      if (reply) throw unexpected(reply);
     },
 
     close(reason: Error) {

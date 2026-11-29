@@ -114,6 +114,8 @@ export type StorageNotice =
 
 /** The ACK status of a command that succeeded. */
 export const STORAGE_OK = 0;
+/** The ACK status of a command the Device cannot serve yet, as while its SD card mounts after a connection. */
+export const STORAGE_NOT_READY = 9;
 /**
  * The ACK status of an ADVANCE past the last record, or, from a Device that frees records as it sends them, before
  * the first record it keeps.

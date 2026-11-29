@@ -101,6 +101,8 @@ const en = {
     retrieving: 'Retrieving Offline recordings…',
     retrieved: (percent: number) => `${percent}% received`,
     caughtUp: 'All Offline recordings retrieved',
+    notReady: 'The Device is not ready to send its Offline recordings',
+    notReadyHint: 'If this lasts more than a minute, switch the Device off and on again.',
     notificationsTitle: 'Notifications',
     notificationsExplanation:
       'A persistent notification shows whether the app is capturing, even while it is closed, and another one tells you when the Device battery runs low. Android will now ask you to allow notifications.',
@@ -221,6 +223,8 @@ const fr: Strings = {
     retrieving: 'Récupération des enregistrements hors connexion…',
     retrieved: (percent: number) => `${percent} % reçus`,
     caughtUp: 'Tous les enregistrements hors connexion sont récupérés',
+    notReady: 'L’appareil n’est pas prêt à envoyer ses enregistrements hors connexion',
+    notReadyHint: 'Si cela dure plus d’une minute, éteignez l’appareil puis rallumez-le.',
     notificationsTitle: 'Notifications',
     notificationsExplanation:
       'L’application indique dans une notification permanente si la capture est en cours, même quand elle est fermée, et vous prévient quand la batterie de l’appareil est faible. Android va vous demander d’autoriser les notifications.',

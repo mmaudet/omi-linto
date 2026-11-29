@@ -70,11 +70,13 @@ export interface Settings {
 }
 
 /**
- * Where the Retrieval of the connected Device's Offline recordings stands: how much of them the phone has received,
- * in whole percents, or caught up once it has them all. Null while no Device is connected, until it has said what it
- * keeps, or if its firmware is too old to retrieve from.
+ * Where the Retrieval of the connected Device's Offline recordings stands: waiting while the Device says it is not
+ * ready to send them, how much of them the phone has received, in whole percents, or caught up once it has them all.
+ * Null while no Device is connected, until it says what it keeps or that it is not ready, or if its firmware is too old
+ * to retrieve from.
  */
 export type RetrievalState =
+  | { readonly status: 'notReady' }
   | { readonly status: 'retrieving'; readonly percent: number }
   | { readonly status: 'caughtUp' }
   | null;

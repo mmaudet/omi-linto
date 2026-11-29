@@ -20,7 +20,7 @@ const STORAGE_SERVICE = '30295780-4301-eabd-2904-2849adfeae43';
 const STORAGE_CONTROL = '30295781-4301-eabd-2904-2849adfeae43';
 const COMMAND = { stop: 0x03, info: 0x10, read: 0x11, advance: 0x12, clear: 0x13, advanceInRing: 0x15 } as const;
 const NOTICE = { ack: 0x01, info: 0x02, data: 0x03, done: 0x04, readBegin: 0x05 } as const;
-const STATUS = { ok: 0, invalid: 6, busy: 9, outOfRange: 10, otherRing: 11 } as const;
+const STATUS = { ok: 0, invalid: 6, notReady: 9, outOfRange: 10, otherRing: 11 } as const;
 
 /** A record of the ring: when the Device wrote it, in seconds (4 bytes), then frames, each after its length (1 byte). */
 const RECORD_BYTES = 444;
@@ -107,6 +107,7 @@ export class FakeDevice {
   /** The record before which transfers stall, or null while they do not. */
   private stallAt: number | null = null;
   private advanceWillBeLost = false;
+  private ready = true;
   private readonly readsReceived: { start: number; count: number }[] = [];
 
   constructor(
@@ -163,6 +164,7 @@ export class FakeDevice {
 
   switchOff(): void {
     this.switchedOn = false;
+    this.ready = true;
     this.dropConnection();
   }
 
@@ -241,6 +243,19 @@ export class FakeDevice {
     return this.transfer !== null;
   }
 
+  /**
+   * The Device answers INFO with status 9 (STORAGE_NOT_READY) until `becomeReady`, or until it is switched off, as a
+   * Device did at each connection after a disconnection in the middle of a transfer, until it restarted (#41). The
+   * firmware answers so once it has waited 5 s for its SD card; the fake answers at once.
+   */
+  answerNotReady(): void {
+    this.ready = false;
+  }
+
+  becomeReady(): void {
+    this.ready = true;
+  }
+
   /** The next ADVANCE never reaches the Device, as when the link fails as the phone sends it. */
   loseNextAdvance(): void {
     this.advanceWillBeLost = true;
@@ -279,8 +294,10 @@ export class FakeDevice {
     this.flushIfIdle();
     const command = new DataView(value.buffer, value.byteOffset, value.byteLength);
     const [opcode] = value;
-    if (opcode === COMMAND.info) this.sendInfo();
-    else if (opcode === COMMAND.read && (value.length === 9 || value.length === 13)) {
+    if (opcode === COMMAND.info) {
+      if (this.ready) this.sendInfo();
+      else this.acknowledge(STATUS.notReady);
+    } else if (opcode === COMMAND.read && (value.length === 9 || value.length === 13)) {
       this.startTransfer(Number(command.getBigUint64(1)), value.length === 13 ? command.getUint32(9) : 0);
     } else if (opcode === COMMAND.advance && value.length === 9) this.advance(Number(command.getBigUint64(1)), null);
     else if (opcode === COMMAND.advanceInRing && value.length === 17 && this.custody) {
@@ -369,7 +386,8 @@ export class FakeDevice {
   private startTransfer(start: number, count: number): void {
     this.readsReceived.push({ start, count });
     if (this.transfer) {
-      this.acknowledge(STATUS.busy);
+      // As the firmware does (storage.c): during a transfer, the Device is not ready for another.
+      this.acknowledge(STATUS.notReady);
       return;
     }
     const { readSeq, writeSeq, records } = this.ring;
