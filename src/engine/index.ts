@@ -19,6 +19,7 @@ export type {
   NearbyDevice,
   NotificationAccess,
   PairedDevice,
+  RetrievalState,
   Settings,
 } from './state';
 export type { Clock } from './clock';

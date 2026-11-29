@@ -62,8 +62,19 @@ export interface Settings {
   readonly silenceDurationMs: SilenceDuration;
 }
 
+/**
+ * Where the Retrieval of the connected Device's Offline recordings stands: how much of them the phone has received,
+ * in whole percents, or caught up once it has them all. Null while no Device is connected, until it has said what it
+ * keeps, or if its firmware is too old to retrieve from.
+ */
+export type RetrievalState =
+  | { readonly status: 'retrieving'; readonly percent: number }
+  | { readonly status: 'caughtUp' }
+  | null;
+
 export interface EngineState {
   readonly device: DeviceState;
+  readonly retrieval: RetrievalState;
   readonly notificationAccess: NotificationAccess;
   /** Newest first. */
   readonly conversations: readonly Conversation[];

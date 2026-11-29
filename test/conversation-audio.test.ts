@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Conversation } from '../src/engine';
-import { decodePackets, loudness, playAudioFile, readAudioFile } from './audio-file';
-import { FRAME_MS, durationOf, excerpt, silence, speech, type OpusFrames } from './fakes/audio';
+import { audioOf, decodePackets, loudness, playAudioFile } from './audio-file';
+import { FRAME_MS, durationOf, excerpt, indexOfRun, silence, speech } from './fakes/audio';
 import { createTestEngine, scanAndPair } from './harness';
 
 /** The shortest silence the user can choose: Conversations close sooner, so the tests play less audio. */
@@ -18,21 +17,6 @@ async function pairedEngine() {
   await scanAndPair(test.engine, device);
   await test.engine.commands.setSilenceDuration(SILENCE_DURATION_MS);
   return { ...test, device };
-}
-
-/** The audio file of a Conversation, read by a standard media tool. */
-function audioOf(conversation: Conversation | undefined) {
-  if (!conversation?.audioUri) throw new Error('The Conversation has no audio');
-  return readAudioFile(conversation.audioUri);
-}
-
-/** Where `run` starts in `frames`, unchanged and in order, or -1 if `frames` do not hold it. */
-function indexOfRun(frames: OpusFrames, run: readonly Uint8Array[]): number {
-  return frames.findIndex(
-    (_, start) =>
-      start + run.length <= frames.length &&
-      run.every((packet, offset) => Buffer.from(packet).equals(frames[start + offset] ?? new Uint8Array(0))),
-  );
 }
 
 describe('Conversation audio', () => {

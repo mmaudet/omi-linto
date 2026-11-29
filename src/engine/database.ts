@@ -1,7 +1,11 @@
-export type SqlValue = string | number | null;
+/** A value of a column or a parameter: bytes are a BLOB. */
+export type SqlValue = string | number | null | Uint8Array;
 export type SqlRow = Readonly<Record<string, SqlValue>>;
 
-/** The database port: SQLite, spoken in SQL. Each call runs one statement. */
+/**
+ * The database port: SQLite, spoken in SQL. Each call runs one statement. A change is on the phone's storage once
+ * its statement resolves: it survives the app's end and the phone's battery running out.
+ */
 export interface Database {
   run(sql: string, params?: readonly SqlValue[]): Promise<void>;
   all<Row extends SqlRow>(sql: string, params?: readonly SqlValue[]): Promise<Row[]>;
@@ -24,6 +28,18 @@ const MIGRATIONS: readonly (readonly string[])[] = [
   [
     // Each Conversation's audio file, by its name in the app's files: null while it is in progress, or if it has none.
     'ALTER TABLE conversations ADD COLUMN audio TEXT',
+  ],
+  [
+    // The Offline recordings that Retrieval received and that are not yet cut into Conversations, by window of records
+    // of a ring, with the records' bytes. retrieved_at: when the Retrieval that received the window started.
+    `CREATE TABLE retrieved_windows (
+      ring TEXT NOT NULL,
+      start_seq INTEGER NOT NULL,
+      records INTEGER NOT NULL,
+      retrieved_at INTEGER NOT NULL,
+      bytes BLOB NOT NULL,
+      PRIMARY KEY (ring, start_seq)
+    )`,
   ],
 ];
 

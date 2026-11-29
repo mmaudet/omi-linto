@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { createFile, MP4BoxBuffer, type Box, type Movie, type Sample } from 'mp4box';
 import { OpusDecoder } from 'opus-decoder';
 
+import type { Conversation } from '../src/engine';
+
 /** An audio file of the app as a standard media tool reads it: GPAC's mp4box.js. */
 export interface AudioFile {
   /** The codec of its only track. */
@@ -57,6 +59,12 @@ export function readAudioFile(uri: string): AudioFile {
       return sample.data;
     }),
   };
+}
+
+/** The audio file of a Conversation, read by a standard media tool. */
+export function audioOf(conversation: Conversation | undefined): AudioFile {
+  if (!conversation?.audioUri) throw new Error('The Conversation has no audio');
+  return readAudioFile(conversation.audioUri);
 }
 
 /** Opus packets decoded in order, as samples at 16 kHz. */

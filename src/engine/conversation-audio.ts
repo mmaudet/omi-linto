@@ -2,7 +2,7 @@ import { concat, uint16, uint32 } from './bytes';
 import type { EnginePorts } from './engine';
 import { reasonOf } from './errors';
 import { opusMp4, TICKS_PER_MS, type OpusPacket } from './mp4';
-import { SAMPLE_RATE } from './opus';
+import { SAMPLE_RATE, SILENT_FRAME } from './opus';
 
 /** One of the Device's frames, as Capture received it. */
 export interface AudioFrame {
@@ -19,11 +19,8 @@ export interface AudioFrame {
  */
 const PRE_ROLL_FRAMES = 25;
 
-/**
- * 20 ms of digital silence, as the Device's encoder sends it (CELT only, 16 kHz, mono): what fills the time the
- * Device sent no audio, so that the file keeps time with the Conversation.
- */
-const SILENCE = Uint8Array.of(0xb8, 0xff, 0xfe);
+/** What fills the time the Device sent no audio, so that the file keeps time with the Conversation. */
+const SILENCE = SILENT_FRAME;
 const SILENCE_MS = 20;
 
 /** A time in milliseconds, in the ticks of the audio file. */

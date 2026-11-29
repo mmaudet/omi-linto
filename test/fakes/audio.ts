@@ -34,6 +34,15 @@ export function excerpt(frames: OpusFrames, fromMs: number, toMs: number): OpusF
   return frames.slice(Math.round(fromMs / FRAME_MS), Math.round(toMs / FRAME_MS));
 }
 
+/** Where `run` starts in `frames`, unchanged and in order, or -1 if `frames` do not hold it. */
+export function indexOfRun(frames: OpusFrames, run: readonly Uint8Array[]): number {
+  return frames.findIndex(
+    (_, start) =>
+      start + run.length <= frames.length &&
+      run.every((packet, offset) => Buffer.from(packet).equals(frames[start + offset] ?? new Uint8Array(0))),
+  );
+}
+
 /** The Opus packets of an Ogg Opus fixture (RFC 7845), without its two header packets. */
 function readOpusFrames(name: string): OpusFrames {
   const bytes = readFileSync(new URL(`../fixtures/${name}`, import.meta.url));

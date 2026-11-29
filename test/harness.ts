@@ -1,9 +1,8 @@
-import { DatabaseSync } from 'node:sqlite';
 import { expect } from 'vitest';
 
 import { createEngine, type Engine } from '../src/engine';
 import { NodeFiles } from './adapters/node-files';
-import { createNodeSqliteDatabase } from './adapters/node-sqlite-database';
+import { NodeSqliteDatabase } from './adapters/node-sqlite-database';
 import { createOnnxVoiceActivity } from './adapters/onnx-voice-activity';
 import { PendingWork } from './adapters/pending-work';
 import { createWasmOpusDecoder } from './adapters/wasm-opus-decoder';
@@ -22,7 +21,7 @@ export interface TestEngineOptions {
   /** Where the app stands with the phone's notification permission when it starts; granted by default. */
   readonly notificationAccess?: FakeAccess;
   /** The app's database as an earlier run left it, to start the engine again after the app stopped. */
-  readonly database?: DatabaseSync;
+  readonly database?: NodeSqliteDatabase;
   /** The app's files as an earlier run left them, to start the engine again after the app stopped. */
   readonly files?: NodeFiles;
   /** The phone's Bluetooth, with the Devices around it, to start the app again on the same phone. */
@@ -41,11 +40,12 @@ const FRAMES_PER_STEP = 10;
  * Tests drive it through its commands and read its state; the fakes stand for the outside world.
  */
 export async function createTestEngine(options: TestEngineOptions = {}): Promise<TestEngine> {
-  const bluetooth = options.bluetooth ?? new FakeBluetooth({ access: options.bluetoothAccess ?? 'granted' });
   const timers = new ManualTimers(options.startAt);
+  const bluetooth = options.bluetooth ?? new FakeBluetooth({ access: options.bluetoothAccess ?? 'granted' });
+  bluetooth.useClock(timers);
   const logs = new MemoryLogger();
   const work = new PendingWork();
-  const database = options.database ?? new DatabaseSync(':memory:');
+  const database = options.database ?? new NodeSqliteDatabase();
   const files = options.files ?? new NodeFiles();
   const notifications = options.notifications ?? new FakeNotifications(options.notificationAccess ?? 'granted');
   // Android's foreground service ends with the app's process: each start finds none running.
@@ -55,7 +55,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
     timers,
     clock: timers,
     logger: logs,
-    database: createNodeSqliteDatabase(database),
+    database,
     files,
     opusDecoder: await createWasmOpusDecoder(),
     voiceActivity: await createOnnxVoiceActivity(work),
@@ -70,11 +70,14 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
     while (!work.idle);
   }
 
-  /** The Device captures this audio and sends it as it goes, while the phone's clock moves on in step. */
+  /**
+   * The Device hears this audio and sends it as it goes, or keeps it while it is not connected to the phone, as the
+   * phone's clock moves on in step.
+   */
   async function play(device: FakeDevice, frames: OpusFrames): Promise<void> {
     for (let start = 0; start < frames.length; start += FRAMES_PER_STEP) {
       const step = frames.slice(start, start + FRAMES_PER_STEP);
-      for (const frame of step) device.sendAudio(frame);
+      for (const frame of step) device.hear(frame);
       await catchUp();
       timers.advance(step.length * FRAME_MS);
       await catchUp();
@@ -100,7 +103,7 @@ export interface TestEngine {
   readonly logs: MemoryLogger;
   readonly notifications: FakeNotifications;
   readonly background: FakeBackgroundRuntime;
-  readonly database: DatabaseSync;
+  readonly database: NodeSqliteDatabase;
   readonly files: NodeFiles;
   play(device: FakeDevice, frames: OpusFrames): Promise<void>;
   catchUp(): Promise<void>;

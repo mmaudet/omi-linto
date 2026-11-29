@@ -10,7 +10,7 @@ import type {
   Unsubscribe,
 } from '@/engine';
 
-import { decodeBase64 } from './base64';
+import { decodeBase64, encodeBase64 } from './base64';
 
 /** Android 12 and later grant Bluetooth through these two permissions, shown to the user as "Nearby devices". */
 const PERMISSIONS = [PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN, PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT];
@@ -158,6 +158,10 @@ function linkConnection(manager: BleManager, id: string): LinkConnection {
         if (!error && result?.value) onValue(decodeBase64(result.value));
       });
       return () => subscription.remove();
+    },
+
+    async write(service, characteristic, value) {
+      await manager.writeCharacteristicWithResponseForDevice(id, service, characteristic, encodeBase64(value));
     },
   };
 }

@@ -157,8 +157,7 @@ describe('Reconnection', () => {
   it('connects to the Device the user pairs even when the phone cannot remember it', async () => {
     const { engine, bluetooth, database } = await createTestEngine();
     const device = bluetooth.addDevice();
-    // The database refuses to write, as on a phone whose storage is full.
-    database.exec('PRAGMA query_only = ON');
+    database.fillUp();
 
     await scanAndPair(engine, device);
 

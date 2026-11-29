@@ -10,7 +10,9 @@ import type { DeviceLink } from './device-link';
 import type { Files } from './files';
 import type { Logger } from './logger';
 import type { Notifications } from './notifications';
-import type { OpusDecoder } from './opus';
+import { shareDecoder, type OpusDecoder } from './opus';
+import { createRetrieval } from './retrieval';
+import { createRetrievedAudio } from './retrieved-audio';
 import { createSettings, initialSettings, type SilenceDuration } from './settings';
 import type { EngineState } from './state';
 import { createStore, type Store } from './store';
@@ -62,19 +64,27 @@ export interface Engine {
 export function createEngine(ports: EnginePorts): Engine {
   const store = createStore<EngineState>({
     device: initialDeviceState,
+    retrieval: null,
     notificationAccess: 'unknown',
     conversations: [],
     settings: initialSettings,
   });
   const notificationAccess = slice(store, 'notificationAccess');
   const settings = createSettings(ports, slice(store, 'settings'));
-  const conversations = createConversations(
-    ports,
-    slice(store, 'conversations'),
-    () => store.get().settings.silenceDurationMs,
-  );
-  const capture = createCapture(ports, conversations);
-  const device = createDeviceController(ports, slice(store, 'device'), capture.start);
+  const silenceDuration = () => store.get().settings.silenceDurationMs;
+  const conversations = createConversations(ports, slice(store, 'conversations'), silenceDuration);
+  const openDecoder = shareDecoder(ports.opusDecoder);
+  const capture = createCapture(ports, openDecoder, conversations);
+  const retrievedAudio = createRetrievedAudio(ports, openDecoder, conversations, silenceDuration);
+  const retrieval = createRetrieval(ports, slice(store, 'retrieval'), retrievedAudio);
+  const device = createDeviceController(ports, slice(store, 'device'), (connection) => {
+    const stopCapture = capture.start(connection);
+    const stopRetrieval = retrieval.start(connection);
+    return () => {
+      stopRetrieval();
+      stopCapture();
+    };
+  });
   watchBatteryLevel(ports, slice(store, 'device'));
   keepCaptureRunning(ports, store);
 

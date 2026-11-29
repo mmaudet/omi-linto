@@ -1,6 +1,12 @@
 import { Linking } from 'react-native';
 
-import { canFindDevice, type DeviceState, type EngineCommands, type NotificationAccess } from '@/engine';
+import {
+  canFindDevice,
+  type DeviceState,
+  type EngineCommands,
+  type NotificationAccess,
+  type RetrievalState,
+} from '@/engine';
 import { Body, Button, Card, Heading, Problem, Screen } from '@/ui/components';
 import { useEngine, useEngineState } from '@/ui/engine';
 import { useStrings, type Strings } from '@/ui/strings';
@@ -8,12 +14,18 @@ import { useStrings, type Strings } from '@/ui/strings';
 type DeviceStrings = Strings['device'];
 
 export default function DeviceScreen() {
-  const { device, notificationAccess } = useEngineState();
+  const { device, retrieval, notificationAccess } = useEngineState();
   const { commands } = useEngine();
   const strings = useStrings().device;
   return (
     <Screen>
-      <Content device={device} notificationAccess={notificationAccess} commands={commands} strings={strings} />
+      <Content
+        device={device}
+        retrieval={retrieval}
+        notificationAccess={notificationAccess}
+        commands={commands}
+        strings={strings}
+      />
     </Screen>
   );
 }
@@ -25,10 +37,11 @@ interface Props {
 }
 
 interface ContentProps extends Props {
+  readonly retrieval: RetrievalState;
   readonly notificationAccess: NotificationAccess;
 }
 
-function Content({ device, notificationAccess, commands, strings }: ContentProps) {
+function Content({ device, retrieval, notificationAccess, commands, strings }: ContentProps) {
   switch (device.bluetoothAccess) {
     case 'unknown':
       return <Body muted>{strings.checking}</Body>;
@@ -53,7 +66,7 @@ function Content({ device, notificationAccess, commands, strings }: ContentProps
         <>
           {device.paired && (
             <>
-              <PairedDevice device={device} strings={strings} />
+              <PairedDevice device={device} retrieval={retrieval} strings={strings} />
               <NotificationAccessCard access={notificationAccess} commands={commands} strings={strings} />
             </>
           )}
@@ -66,7 +79,7 @@ function Content({ device, notificationAccess, commands, strings }: ContentProps
   }
 }
 
-function PairedDevice({ device, strings }: Omit<Props, 'commands'>) {
+function PairedDevice({ device, retrieval, strings }: Omit<Props, 'commands'> & { retrieval: RetrievalState }) {
   return (
     <Card>
       <Heading>{device.paired?.name ?? strings.unnamed}</Heading>
@@ -76,7 +89,27 @@ function PairedDevice({ device, strings }: Omit<Props, 'commands'>) {
           {device.batteryLevel === null ? strings.batteryUnknown : strings.battery(device.batteryLevel)}
         </Body>
       )}
+      {retrieval && <RetrievalProgress retrieval={retrieval} strings={strings} />}
     </Card>
+  );
+}
+
+/**
+ * The Retrieval of the Device connected. The screen reader announces when it starts and when it has caught up, but
+ * not each percentage, which changes too often to be spoken.
+ */
+function RetrievalProgress({
+  retrieval,
+  strings,
+}: {
+  retrieval: NonNullable<RetrievalState>;
+  strings: DeviceStrings;
+}) {
+  return (
+    <>
+      <Body announceChanges>{retrieval.status === 'retrieving' ? strings.retrieving : strings.caughtUp}</Body>
+      {retrieval.status === 'retrieving' && <Body muted>{strings.retrieved(retrieval.percent)}</Body>}
+    </>
   );
 }
 

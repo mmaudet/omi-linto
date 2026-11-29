@@ -63,6 +63,187 @@ export function createFrameAssembler() {
   };
 }
 
+// The storage service, through which the phone retrieves the Offline recordings: the Device keeps its audio in a
+// ring of numbered records while it is not connected to the phone, and frees records only once the phone says it has
+// kept them (omi/firmware/omi/src/lib/core/storage.c and custody.h, and omi/firmware/omi/src/sd_card.c, at the same
+// commit). Firmware from before that custody frees records as it sends them, and names no ring (the official app's
+// app/lib/services/wals/PENDANT_RING_CUSTODY.md, sections 1 and 2). The phone writes commands to the control
+// characteristic, which notifies the answers. Numbers are big-endian.
+
+export const STORAGE_SERVICE = '30295780-4301-eabd-2904-2849adfeae43';
+export const STORAGE_CONTROL = '30295781-4301-eabd-2904-2849adfeae43';
+
+/** A record: when the Device wrote it (4 bytes), then 440 bytes of frames, each after its length (1 byte). */
+export const RECORD_BYTES = 444;
+const RECORD_HEADER_BYTES = 4;
+/**
+ * No frame takes the last byte of a record's frames: the Device's packing leaves it free. A frame that would not fit
+ * goes to the next record; firmware from before custody still writes its length in this one, before stale bytes.
+ */
+const RECORD_FRAMES_LIMIT = RECORD_BYTES - RECORD_HEADER_BYTES - 1;
+/** Set in a record's time when the Device's clock was not set: the time is then in seconds since it started. */
+const SINCE_START = 0x8000_0000;
+
+const COMMAND = { stop: 0x03, info: 0x10, read: 0x11, advance: 0x12, advanceInRing: 0x15 } as const;
+const NOTICE = { ack: 0x01, info: 0x02, data: 0x03, done: 0x04, readBegin: 0x05 } as const;
+/** The Device frees records only once the phone acknowledges them, and names its ring for the phone to do so. */
+const CUSTODY = 0x01 | 0x08;
+
+/** What the Device keeps, as it answers the INFO command. */
+export interface StorageInfo {
+  /** The first record the phone has not acknowledged. */
+  readonly readSeq: number;
+  /** The record the Device writes next. */
+  readonly writeSeq: number;
+  /** The size of a record, in bytes: this app reads records of RECORD_BYTES only. */
+  readonly recordBytes: number;
+  /**
+   * The ring's identifier, in hexadecimal: erasing the ring starts another one. Null from a Device whose firmware
+   * frees records as it sends them, which names no ring.
+   */
+  readonly ringId: string | null;
+}
+
+/** An answer of the Device on the control characteristic. Sequence numbers count records. */
+export type StorageNotice =
+  | { readonly kind: 'ack'; readonly status: number }
+  | { readonly kind: 'info'; readonly info: StorageInfo }
+  | { readonly kind: 'readBegin'; readonly start: number; readonly count: number }
+  | { readonly kind: 'data'; readonly bytes: Uint8Array }
+  | { readonly kind: 'done'; readonly status: number; readonly next: number };
+
+/** The ACK status of a command that succeeded. */
+export const STORAGE_OK = 0;
+/**
+ * The ACK status of an ADVANCE past the last record, or, from a Device that frees records as it sends them, before
+ * the first record it keeps.
+ */
+export const STORAGE_OUT_OF_RANGE = 10;
+
+/** A record kept by the Device. */
+export interface StorageRecord {
+  /**
+   * When the Device wrote it, in milliseconds since the Unix epoch, or since the Device started (`sinceStart`). The
+   * Device counts whole seconds.
+   */
+  readonly writtenAt: number;
+  readonly sinceStart: boolean;
+  readonly frames: readonly Uint8Array[];
+}
+
+/** Asks what the Device keeps; it answers with an INFO notice. */
+export function infoCommand(): Uint8Array {
+  return Uint8Array.of(COMMAND.info);
+}
+
+/** Asks for `count` records from `start`: a READ_BEGIN notice, DATA notices, then a DONE notice. */
+export function readCommand(start: number, count: number): Uint8Array {
+  const command = new DataView(new ArrayBuffer(13));
+  command.setUint8(0, COMMAND.read);
+  setUint64(command, 1, start);
+  command.setUint32(9, count);
+  return new Uint8Array(command.buffer);
+}
+
+/**
+ * Tells the Device the phone has kept the records before `next`, so that it frees them. It answers with an ACK, which
+ * refuses the command if the ring is no longer `ringId`; without a ring, the command names none.
+ */
+export function advanceCommand(ringId: string | null, next: number): Uint8Array {
+  if (ringId === null) {
+    const command = new DataView(new ArrayBuffer(9));
+    command.setUint8(0, COMMAND.advance);
+    setUint64(command, 1, next);
+    return new Uint8Array(command.buffer);
+  }
+  const command = new Uint8Array(17);
+  command[0] = COMMAND.advanceInRing;
+  for (let index = 0; index < 8; index++) command[1 + index] = parseInt(ringId.slice(2 * index, 2 * index + 2), 16);
+  setUint64(new DataView(command.buffer), 9, next);
+  return command;
+}
+
+/** Stops the transfer under way, if any; the Device does not answer. */
+export function stopCommand(): Uint8Array {
+  return Uint8Array.of(COMMAND.stop);
+}
+
+/** The Device's answer, or null if it is not one this app knows. */
+export function readStorageNotice(value: Uint8Array): StorageNotice | null {
+  const view = new DataView(value.buffer, value.byteOffset, value.byteLength);
+  switch (value[0]) {
+    case NOTICE.ack:
+      return value.length >= 2 ? { kind: 'ack', status: view.getUint8(1) } : null;
+    case NOTICE.info:
+      return value.length >= 31 ? { kind: 'info', info: readInfo(value, view) } : null;
+    case NOTICE.readBegin:
+      return value.length >= 13 ? { kind: 'readBegin', start: getUint64(view, 1), count: view.getUint32(9) } : null;
+    case NOTICE.data:
+      return { kind: 'data', bytes: value.subarray(1) };
+    case NOTICE.done:
+      return value.length >= 10 ? { kind: 'done', status: view.getUint8(1), next: getUint64(view, 2) } : null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * The INFO notice: the read and write sequence numbers (8 bytes each), the ring's capacity in records (4), the
+ * records dropped (8), the size of a record (2), the capabilities (1), the protocol's version (1), then the ring's
+ * identifier (8). Firmware before the capabilities sends only the first 31 bytes.
+ */
+function readInfo(value: Uint8Array, view: DataView): StorageInfo {
+  const custody = value.length >= 41 && (view.getUint8(31) & CUSTODY) === CUSTODY;
+  return {
+    readSeq: getUint64(view, 1),
+    writeSeq: getUint64(view, 9),
+    recordBytes: view.getUint16(29),
+    ringId: custody ? hex(value.subarray(33, 41)) : null,
+  };
+}
+
+/** The records in the bytes of a transfer, which holds whole records. */
+export function readStorageRecords(bytes: Uint8Array): StorageRecord[] {
+  const records: StorageRecord[] = [];
+  for (let offset = 0; offset + RECORD_BYTES <= bytes.length; offset += RECORD_BYTES) {
+    const record = bytes.subarray(offset, offset + RECORD_BYTES);
+    const time = new DataView(record.buffer, record.byteOffset, RECORD_HEADER_BYTES).getUint32(0);
+    records.push({
+      writtenAt: (time & ~SINCE_START) * 1000,
+      sinceStart: (time & SINCE_START) !== 0,
+      frames: framesOf(record.subarray(RECORD_HEADER_BYTES)),
+    });
+  }
+  return records;
+}
+
+/** The frames of a record, each after its length; a zero length, or a frame that would overrun, ends them. */
+function framesOf(payload: Uint8Array): Uint8Array[] {
+  const frames: Uint8Array[] = [];
+  let offset = 0;
+  while (offset < RECORD_FRAMES_LIMIT) {
+    const length = payload[offset] ?? 0;
+    if (length === 0 || offset + 1 + length > RECORD_FRAMES_LIMIT) break;
+    frames.push(payload.subarray(offset + 1, offset + 1 + length));
+    offset += 1 + length;
+  }
+  return frames;
+}
+
+/** Sequence numbers are 64-bit; records counted since the Unix epoch at 50 a second would not reach 2^53. */
+function getUint64(view: DataView, offset: number): number {
+  return view.getUint32(offset) * 2 ** 32 + view.getUint32(offset + 4);
+}
+
+function setUint64(view: DataView, offset: number, value: number): void {
+  view.setUint32(offset, Math.floor(value / 2 ** 32));
+  view.setUint32(offset + 4, value >>> 0);
+}
+
+function hex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 function concat(parts: readonly Uint8Array[]): Uint8Array {
   const whole = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
   let offset = 0;

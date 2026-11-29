@@ -1,0 +1,216 @@
+import { concat } from './bytes';
+import type { LinkConnection, Unsubscribe } from './device-link';
+import type { EnginePorts } from './engine';
+import { reasonOf } from './errors';
+import {
+  advanceCommand,
+  infoCommand,
+  readCommand,
+  readStorageNotice,
+  RECORD_BYTES,
+  stopCommand,
+  STORAGE_CONTROL,
+  STORAGE_OK,
+  STORAGE_OUT_OF_RANGE,
+  STORAGE_SERVICE,
+  type StorageInfo,
+  type StorageNotice,
+} from './omi';
+import type { RetrievedAudio } from './retrieved-audio';
+import type { RetrievalState } from './state';
+import type { Store } from './store';
+import type { Timers } from './timers';
+
+/** The records one READ asks for, as many as the official app asks for at a time: 1.2 MB, some 4 minutes of speech. */
+const WINDOW_RECORDS = 2_700;
+/**
+ * The records one READ asks for from a Device that frees records as it sends them: what a disconnection in the middle
+ * of a window loses, some 20 seconds of speech at most.
+ */
+const SELF_FREEING_WINDOW_RECORDS = 270;
+/** How long the Retrieval waits for each answer of the Device before it gives up, until the next connection. */
+const REPLY_TIMEOUT_MS = 10_000;
+
+/**
+ * Retrieval: at each connection, the phone retrieves what the Device kept while they were apart, one window of
+ * records after the other. The Device frees a window only once the phone has kept it durably and told it so: a
+ * disconnection, or the app's end, makes the next Retrieval start again from the first record not freed. A Device
+ * whose firmware predates this custody frees records as it sends them: a disconnection loses the window under way.
+ */
+export function createRetrieval(
+  { timers, clock, logger }: EnginePorts,
+  store: Store<RetrievalState>,
+  retrievedAudio: RetrievedAudio,
+) {
+  return {
+    /** Retrieves the Offline recordings of the Device just connected; the returned function stops when it disconnects. */
+    start(connection: LinkConnection): Unsubscribe {
+      const replies = createReplies(timers);
+      let stopped = false;
+      let unsubscribe: Unsubscribe;
+      try {
+        unsubscribe = connection.subscribe(STORAGE_SERVICE, STORAGE_CONTROL, replies.push);
+      } catch (error) {
+        logger.write({ level: 'warn', event: 'retrieval.failed', details: { reason: reasonOf(error) } });
+        return () => undefined;
+      }
+      retrieve(connection, replies)
+        .catch((error: unknown) => {
+          if (stopped) return;
+          store.update(() => null);
+          logger.write({ level: 'warn', event: 'retrieval.failed', details: { reason: reasonOf(error) } });
+          // The Device may still be sending a window the phone no longer waits for.
+          connection.write(STORAGE_SERVICE, STORAGE_CONTROL, stopCommand()).catch(() => undefined);
+        })
+        // Until the next connection, what the Device sends is no answer to anything.
+        .finally(() => replies.close(new Error('The Retrieval has ended')));
+      return () => {
+        stopped = true;
+        unsubscribe();
+        replies.close(new Error('The Device disconnected'));
+        store.update(() => null);
+      };
+    },
+  };
+
+  async function retrieve(connection: LinkConnection, replies: Replies) {
+    async function ask(command: Uint8Array): Promise<StorageNotice> {
+      await connection.write(STORAGE_SERVICE, STORAGE_CONTROL, command);
+      return replies.next();
+    }
+
+    async function askInfo(): Promise<StorageInfo> {
+      const reply = await ask(infoCommand());
+      if (reply.kind !== 'info') throw unexpected(reply);
+      return reply.info;
+    }
+
+    const info = await askInfo();
+    if (info.recordBytes !== RECORD_BYTES) {
+      logger.write({ level: 'info', event: 'retrieval.unsupported', details: { recordBytes: info.recordBytes } });
+      return;
+    }
+    const { ringId } = info;
+    const retrievedAt = clock.now();
+    const ring = ringId ?? `unnamed-${retrievedAt}`;
+    const windowRecords = ringId === null ? SELF_FREEING_WINDOW_RECORDS : WINDOW_RECORDS;
+
+    /** Tells the Device the phone has kept the records before `next`, so that it frees them. */
+    async function advance(next: number) {
+      const reply = await ask(advanceCommand(ringId, next));
+      if (reply.kind === 'ack' && reply.status === STORAGE_OK) return;
+      // A Device that frees records as it sends them refuses to free them again: it has done so if it keeps none.
+      if (reply.kind === 'ack' && reply.status === STORAGE_OUT_OF_RANGE) {
+        const latest = await askInfo();
+        if (latest.ringId === ringId && next <= latest.readSeq) return;
+      }
+      throw unexpected(reply);
+    }
+
+    let next = info.readSeq;
+    // Windows kept before the app stopped, or whose acknowledgement the disconnection lost, are the phone's already.
+    // Without a ring's name, they could be of a ring erased since, whose numbers start again: the phone never says so.
+    const frontier = ringId === null ? null : await retrievedAudio.frontier(ringId);
+    if (frontier !== null && frontier > next && frontier <= info.writeSeq) {
+      await advance(frontier);
+      next = frontier;
+    }
+    const first = next;
+    let last = info.writeSeq;
+    logger.write({ level: 'info', event: 'retrieval.started', details: { records: last - first } });
+    let percent: number | null = null;
+    /** Shows how much the phone has received, `records` from the first, when the percentage changes. */
+    function showProgress(records: number) {
+      const reached = Math.floor((100 * records) / (last - first));
+      if (reached === percent) return;
+      percent = reached;
+      store.update(() => ({ status: 'retrieving', percent: reached }));
+    }
+
+    /** Retrieves and keeps the `count` records from `start`, then has the Device free them. Returns where it stopped. */
+    async function retrieveWindow(start: number, count: number): Promise<number> {
+      const begin = await ask(readCommand(start, count));
+      if (begin.kind !== 'readBegin' || begin.start !== start || begin.count === 0) throw unexpected(begin);
+      const parts: Uint8Array[] = [];
+      let received = 0;
+      for (;;) {
+        const reply = await replies.next();
+        if (reply.kind === 'data') {
+          parts.push(reply.bytes);
+          received += reply.bytes.length;
+          showProgress(start - first + received / RECORD_BYTES);
+          continue;
+        }
+        const end = start + begin.count;
+        if (reply.kind !== 'done' || reply.status !== STORAGE_OK || reply.next !== end) throw unexpected(reply);
+        if (received !== begin.count * RECORD_BYTES) throw new Error(`The Device sent ${received} bytes`);
+        await retrievedAudio.keep({ ring, start, records: begin.count, retrievedAt }, concat(parts));
+        await advance(end);
+        return end;
+      }
+    }
+
+    for (;;) {
+      while (next < last) next = await retrieveWindow(next, Math.min(windowRecords, last - next));
+      // The Device writes the record it was filling a second after its last frame: maybe after it was asked.
+      const latest = await askInfo();
+      if (latest.ringId !== ringId || latest.writeSeq <= next) break;
+      last = latest.writeSeq;
+    }
+    store.update(() => ({ status: 'caughtUp' }));
+    logger.write({ level: 'info', event: 'retrieval.caughtUp', details: { records: next - first } });
+    await retrievedAudio.cutConversations();
+  }
+}
+
+/** An answer that is not the one the command calls for. */
+function unexpected(reply: StorageNotice): Error {
+  const status = 'status' in reply ? ` with status ${reply.status}` : '';
+  return new Error(`The Device answered ${reply.kind}${status}`);
+}
+
+/** The Device's answers, in the order they come, for the Retrieval to take one at a time. */
+function createReplies(timers: Timers) {
+  const received: StorageNotice[] = [];
+  let waiting: { resolve(reply: StorageNotice): void; reject(error: Error): void; cancel(): void } | null = null;
+  let closed: Error | null = null;
+  return {
+    push(value: Uint8Array) {
+      const reply = readStorageNotice(value);
+      if (!reply || closed) return;
+      const waiter = waiting;
+      if (!waiter) {
+        received.push(reply);
+        return;
+      }
+      waiting = null;
+      waiter.cancel();
+      waiter.resolve(reply);
+    },
+
+    /** The next answer, which fails if none comes in time, or once the Device has disconnected. */
+    next(): Promise<StorageNotice> {
+      if (closed) return Promise.reject(closed);
+      const reply = received.shift();
+      if (reply) return Promise.resolve(reply);
+      return new Promise((resolve, reject) => {
+        const cancel = timers.after(REPLY_TIMEOUT_MS, () => {
+          waiting = null;
+          reject(new Error('The Device did not answer'));
+        });
+        waiting = { resolve, reject, cancel };
+      });
+    },
+
+    close(reason: Error) {
+      closed = reason;
+      received.length = 0;
+      const waiter = waiting;
+      waiting = null;
+      waiter?.cancel();
+      waiter?.reject(reason);
+    },
+  };
+}
+
+type Replies = ReturnType<typeof createReplies>;

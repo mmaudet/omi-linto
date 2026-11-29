@@ -58,9 +58,16 @@ export class FakeBluetooth implements DeviceLink {
    * address as a public one, so a connection that it waits to make to the Device never happens.
    */
   private readonly knownAddresses = new Set<string>();
+  /** The time of the world, which the Devices' clocks keep. */
+  private clock: { now(): number } = { now: Date.now };
 
   constructor(options: { access?: FakeAccess } = {}) {
     this.permission = new FakePermission(options.access ?? 'granted');
+  }
+
+  /** The Devices keep the time of this clock: the one the test moves on. */
+  useClock(clock: { now(): number }): void {
+    this.clock = clock;
   }
 
   /** The user turns Bluetooth off in the quick settings: it drops every connection and ends the app's scan. */
@@ -105,7 +112,11 @@ export class FakeBluetooth implements DeviceLink {
   }
 
   addDevice(options?: FakeDeviceOptions): FakeDevice {
-    const device = new FakeDevice(options, () => this.onAdvertising());
+    const device = new FakeDevice(
+      options,
+      () => this.onAdvertising(),
+      () => this.clock.now(),
+    );
     this.peripherals.push(device);
     return device;
   }
@@ -207,6 +218,10 @@ export class FakeBluetooth implements DeviceLink {
           return device.read(service, characteristic);
         },
         subscribe: (service, characteristic, onValue) => device.subscribe(service, characteristic, onValue),
+        write: async (service, characteristic, value) => {
+          await Promise.resolve();
+          device.write(service, characteristic, value);
+        },
       },
       close: () => {
         closed = true;

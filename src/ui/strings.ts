@@ -94,6 +94,9 @@ const en = {
     },
     battery: (percent: number) => `Battery ${percent}%`,
     batteryUnknown: 'Battery level unknown',
+    retrieving: 'Retrieving Offline recordings…',
+    retrieved: (percent: number) => `${percent}% received`,
+    caughtUp: 'All Offline recordings retrieved',
     notificationsTitle: 'Notifications',
     notificationsExplanation:
       'A persistent notification shows whether the app is capturing, even while it is closed, and another one tells you when the Device battery runs low. Android will now ask you to allow notifications.',
@@ -196,6 +199,9 @@ const fr: Strings = {
     },
     battery: (percent: number) => `Batterie ${percent} %`,
     batteryUnknown: 'Niveau de batterie inconnu',
+    retrieving: 'Récupération des enregistrements hors connexion…',
+    retrieved: (percent: number) => `${percent} % reçus`,
+    caughtUp: 'Tous les enregistrements hors connexion sont récupérés',
     notificationsTitle: 'Notifications',
     notificationsExplanation:
       'L’application indique dans une notification permanente si la capture est en cours, même quand elle est fermée, et vous prévient quand la batterie de l’appareil est faible. Android va vous demander d’autoriser les notifications.',

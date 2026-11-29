@@ -249,6 +249,17 @@ export function createConversations(
 
     /** The user chose another silence duration: it applies to the silence going on too. */
     silenceDurationChanged: () => serially(closeAfterSilence),
+
+    /** Conversations closed elsewhere, such as those cut from retrieved audio, join the list at their times. */
+    addClosed: (closed: readonly Conversation[]) =>
+      serially(() => {
+        store.update((conversations) =>
+          [...closed, ...conversations].sort((a, b) => b.startedAt - a.startedAt || b.id - a.id),
+        );
+      }),
+
+    /** Resolves once every change asked for so far is done, those that timers started included. */
+    settled: () => serially(() => undefined),
   };
 }
 

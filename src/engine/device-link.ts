@@ -64,4 +64,6 @@ export interface LinkConnection {
   read(service: string, characteristic: string): Promise<Uint8Array>;
   /** Turns on notifications; `onValue` receives each new value until the returned function is called. */
   subscribe(service: string, characteristic: string, onValue: (value: Uint8Array) => void): Unsubscribe;
+  /** Writes the value and waits for the peripheral to acknowledge it. */
+  write(service: string, characteristic: string, value: Uint8Array): Promise<void>;
 }
