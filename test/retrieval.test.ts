@@ -18,6 +18,13 @@ const SILENCE_DURATION_MS = 30_000;
 /** How long the phone waits for each answer of the Device before it gives up. */
 const REPLY_TIMEOUT_MS = 10_000;
 
+/** How long after a failure the phone tries again, and for how long it goes on trying without keeping a window. */
+const RETRY_MS = 5_000;
+const RETRY_FOR_MS = 60_000;
+
+/** The records one READ asks for from a Device whose firmware frees records as it sends them. */
+const SELF_FREEING_WINDOW_RECORDS = 270;
+
 /** How long the phone waits before it asks again a Device that is not ready, and how long it goes on asking. */
 const NOT_READY_RETRY_MS = 5_000;
 const NOT_READY_FOR_MS = 60_000;
@@ -288,6 +295,65 @@ describe('Retrieval', () => {
 
     expect(device.transferring).toBe(false);
     expect(engine.getState().retrieval).toBeNull();
+  });
+
+  it('tries a failed Retrieval again for a minute after the last window it kept, while the Device stays connected', async () => {
+    const test = await pairedEngine({ custody: false });
+    const { engine, device, timers, catchUp } = test;
+    await hearWhileApart(test, [...speech, ...speech, ...speech, ...speech]);
+    const recorded = device.recordsKept;
+    // The first window is kept, but the Device never learns it: the phone fails waiting for its answer.
+    device.loseNextAdvance();
+    device.comeBackInRange();
+    await catchUp();
+    timers.advance(REPLY_TIMEOUT_MS);
+    await catchUp();
+    // The Device is not ready when the phone tries again, until a minute after the failure.
+    device.answerNotReady();
+    for (let waited = 0; waited < RETRY_FOR_MS; waited += NOT_READY_RETRY_MS) {
+      timers.advance(NOT_READY_RETRY_MS);
+      await catchUp();
+    }
+    // The second window is kept, and the phone fails again the same way.
+    device.loseNextAdvance();
+    device.becomeReady();
+    timers.advance(NOT_READY_RETRY_MS);
+    await catchUp();
+    timers.advance(REPLY_TIMEOUT_MS);
+    await catchUp();
+
+    timers.advance(RETRY_MS);
+    await catchUp();
+
+    expect(recorded).toBeGreaterThan(SELF_FREEING_WINDOW_RECORDS);
+    expect(engine.getState().retrieval).toEqual({ status: 'caughtUp' });
+    expect(device.recordsKept).toBe(0);
+  });
+
+  it('stops trying a failed Retrieval again after a minute without keeping a window, since each wait keeps the phone awake', async () => {
+    const test = await pairedEngine();
+    const { engine, device, timers, catchUp } = test;
+    await hearWhileApart(test);
+    const recorded = device.recordsKept;
+    device.stallTransferAt(10);
+    device.comeBackInRange();
+    await catchUp();
+    for (let waited = 0; waited <= RETRY_FOR_MS + REPLY_TIMEOUT_MS; waited += RETRY_MS) {
+      timers.advance(RETRY_MS);
+      await catchUp();
+    }
+    const readsWhileFailing = device.reads.length;
+
+    // The Device answers again: the phone has stopped asking.
+    device.resumeTransfer();
+    await catchUp();
+    timers.advance(RETRY_FOR_MS);
+    await catchUp();
+
+    expect(readsWhileFailing).toBeGreaterThan(1);
+    expect(device.reads).toHaveLength(readsWhileFailing);
+    expect(engine.getState().retrieval).toBeNull();
+    expect(device.recordsKept).toBe(recorded);
   });
 
   it('shows how much of the Offline recordings the phone has received, then that it has caught up', async () => {
