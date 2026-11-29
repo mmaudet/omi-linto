@@ -13,7 +13,9 @@ let session: Promise<InferenceSession> | null = null;
  * the model's state travels with each call.
  */
 export async function createOnnxVoiceActivity(work: PendingWork): Promise<VoiceActivity> {
-  session ??= InferenceSession.create(MODEL.pathname);
+  // One thread: the model is tiny, and vitest runs each test file at once in a process of its own, whose threads would
+  // otherwise each take as many cores as the machine has.
+  session ??= InferenceSession.create(MODEL.pathname, { intraOpNumThreads: 1, interOpNumThreads: 1 });
   const model = await session;
   const sampleRate = new Tensor('int64', BigInt64Array.of(16_000n), []);
   return {
