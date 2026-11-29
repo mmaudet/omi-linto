@@ -222,7 +222,7 @@ describe('Capture', () => {
     ]);
   });
 
-  it('keeps the Conversation in progress when the Device disconnects, until its silence has lasted', async () => {
+  it('keeps the Conversation in progress while the Device is off, then closes it at its last speech', async () => {
     const { engine, bluetooth, timers, play, catchUp } = await createTestEngine();
     const device = bluetooth.addDevice();
     await scanAndPair(engine, device);
@@ -232,11 +232,12 @@ describe('Capture', () => {
 
     device.switchOff();
     await catchUp();
-    timers.advance(114_000);
+    // Until the Device comes back, the phone cannot know what it heard meanwhile (ADR 0005).
+    timers.advance(60 * 60_000);
     await catchUp();
     expect(engine.getState().conversations).toEqual([expect.objectContaining({ state: 'inProgress' })]);
 
-    timers.advance(1_000);
+    device.switchOn();
     await catchUp();
     expect(engine.getState().conversations).toEqual([closedSpeechConversation(captureStart)]);
   });

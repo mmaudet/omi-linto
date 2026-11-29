@@ -1,3 +1,4 @@
+import { createAudioTimeline } from './audio-timeline';
 import { keepCaptureRunning } from './background';
 import type { BackgroundRuntime } from './background-runtime';
 import { watchBatteryLevel } from './battery-alert';
@@ -11,6 +12,7 @@ import { createDeviceController, initialDeviceState } from './device';
 import type { DeviceLink } from './device-link';
 import { reasonOf } from './errors';
 import type { Files } from './files';
+import { createHeldAudio } from './held-audio';
 import type { Logger } from './logger';
 import type { Notifications } from './notifications';
 import { shareDecoder, type OpusDecoder } from './opus';
@@ -19,6 +21,7 @@ import { createRetrievedAudio } from './retrieved-audio';
 import { createSettings, initialSettings, type SilenceDuration } from './settings';
 import type { EngineState } from './state';
 import { createStore, type Store } from './store';
+import { createTimelineTime } from './timeline-time';
 import type { Timers } from './timers';
 import type { VoiceActivity } from './voice-activity';
 
@@ -86,20 +89,34 @@ export function createEngine(ports: EnginePorts): Engine {
   const callAccess = slice(store, 'callAccess');
   const settings = createSettings(ports, slice(store, 'settings'));
   const silenceDuration = () => store.get().settings.silenceDurationMs;
-  const conversations = createConversations(ports, slice(store, 'conversations'), silenceDuration);
+  // The Conversations go by the Audio timeline's time, which holds while audio from before Capture's has not come back.
+  const time = createTimelineTime(ports);
+  const conversations = createConversations(
+    { ...ports, clock: time, timers: time },
+    slice(store, 'conversations'),
+    silenceDuration,
+  );
+  const heldAudio = createHeldAudio(ports);
   const openDecoder = shareDecoder(ports.opusDecoder);
-  const capture = createCapture(ports, openDecoder, conversations);
-  const callDetection = createCallDetection(ports, async ({ inCall, at }) => {
-    capture.restartSpeech();
-    await (inCall ? conversations.callStarted(at) : conversations.callEnded(at));
-  });
+  const capture = createCapture(ports, openDecoder, conversations, time, heldAudio);
+  const callDetection = createCallDetection(ports, async (boundary) => audioTimeline.callBoundary(boundary));
   const retrievedAudio = createRetrievedAudio(ports, openDecoder, conversations, silenceDuration, callDetection);
-  const retrieval = createRetrieval(ports, slice(store, 'retrieval'), retrievedAudio);
+  const audioTimeline = createAudioTimeline(ports, {
+    time,
+    heldAudio,
+    conversations,
+    capture,
+    openDecoder,
+    retrievedAudio,
+    callDetection,
+  });
+  const retrieval = createRetrieval(ports, slice(store, 'retrieval'), retrievedAudio, audioTimeline.retrievalSettled);
   const device = createDeviceController(ports, slice(store, 'device'), (connection) => {
-    const stopCapture = capture.start(connection);
+    const stopCapture = capture.start(connection, audioTimeline.connected());
     const stopRetrieval = retrieval.start(connection);
     return () => {
       stopRetrieval();
+      audioTimeline.disconnected();
       stopCapture();
     };
   });
@@ -135,6 +152,7 @@ export function createEngine(ports: EnginePorts): Engine {
       await migrate(ports.database);
       await settings.load();
       await conversations.load();
+      await audioTimeline.load();
       // Capture goes on without call detection, should it fail to start.
       await followCalls().catch((error: unknown) => {
         ports.logger.write({ level: 'error', event: 'call.startFailed', details: { reason: reasonOf(error) } });
@@ -157,6 +175,7 @@ export function createEngine(ports: EnginePorts): Engine {
       pair: device.pair,
       async closeConversation() {
         capture.restartSpeech();
+        audioTimeline.restartSpeech();
         await conversations.closeConversation();
       },
       async setSilenceDuration(duration) {

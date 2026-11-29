@@ -41,9 +41,10 @@ function stateOf(row: ConversationRow): ConversationState {
 }
 
 /**
- * Cuts the speech that Capture finds into Conversations, and keeps them in the database. A Conversation closes
+ * Cuts the speech found in the audio into Conversations, and keeps them in the database. A Conversation closes
  * once the silence after its last speech has lasted `silenceDuration()`, or at a phone call's start; the speech during
- * the call is a Call, which the call's end closes. Times are milliseconds since the Unix epoch.
+ * the call is a Call, which the call's end closes. Times are milliseconds since the Unix epoch. The clock and timers
+ * are the audio's: for the main Conversations, those of the Audio timeline (docs/adr/0005-one-audio-timeline.md).
  */
 export function createConversations(
   ports: EnginePorts,
@@ -54,7 +55,7 @@ export function createConversations(
   const audio = createConversationAudio(ports);
   let current: ConversationInProgress | null = null;
   let speaking = false;
-  /** How far Capture has received the audio. */
+  /** How far the audio has come. */
   let heardUntil = 0;
   /** Where the Conversation closed last ended; the next one starts no earlier. */
   let previousEnd = 0;
@@ -205,6 +206,7 @@ export function createConversations(
         const rows = await database.all<ConversationRow>(
           'SELECT id, started_at, ended_at, state, audio, call FROM conversations ORDER BY started_at DESC, id DESC',
         );
+        previousEnd = rows.reduce((end, row) => Math.max(end, row.ended_at ?? row.started_at), 0);
         store.update(() =>
           rows.map((row) => ({
             id: row.id,
@@ -239,7 +241,7 @@ export function createConversations(
         if (current) await endSpeech(current, at);
       }),
 
-    /** Capture received this frame of the audio. */
+    /** This frame of the audio came. */
     heard: (frame: AudioFrame) =>
       serially(() => {
         heardUntil = frame.end;
@@ -247,8 +249,8 @@ export function createConversations(
       }),
 
     /**
-     * The user closes the Conversation in progress, at its last speech, or here if someone is speaking. Capture
-     * listens for speech afresh at the same time: speech that goes on opens the next Conversation.
+     * The user closes the Conversation in progress, at its last speech, or here if someone is speaking. The speech in
+     * the audio is detected afresh at the same time: speech that goes on opens the next Conversation.
      */
     closeConversation: () =>
       serially(async () => {
@@ -257,11 +259,11 @@ export function createConversations(
       }),
 
     /**
-     * Capture stopped with the connection. The Conversation in progress stays open (ADR 0005): speech cut off ends
-     * where the audio stopped, and the silence closes the Conversation once it has lasted, unless speech resumes
-     * after a reconnection.
+     * The audio stops: Capture's with the connection, or the audio that the Audio timeline caught up with, where
+     * Capture's goes on. Speech cut off ends where the audio stopped. The Conversation in progress stays open (ADR
+     * 0005): the silence closes it once it has lasted, by the audio's time, unless the speech resumes.
      */
-    captureEnded: () =>
+    audioEnded: () =>
       serially(async () => {
         if (!speaking) return;
         speaking = false;
@@ -270,8 +272,8 @@ export function createConversations(
 
     /**
      * A phone call starts at `at`: the Conversation in progress closes, at the call's start if someone is speaking,
-     * and what the Device hears until the call ends is a Call. Capture listens for speech afresh at the same time:
-     * speech that goes on opens the Call.
+     * and what the Device hears until the call ends is a Call. The speech in the audio is detected afresh at the same
+     * time: speech that goes on opens the Call.
      */
     callStarted: (at: number) =>
       serially(async () => {
@@ -282,8 +284,8 @@ export function createConversations(
       }),
 
     /**
-     * The phone call ends at `at`, and so does its Call, though its last speech ended before. Capture listens for
-     * speech afresh at the same time: speech that goes on opens the next Conversation.
+     * The phone call ends at `at`, and so does its Call, though its last speech ended before. The speech in the audio
+     * is detected afresh at the same time: speech that goes on opens the next Conversation.
      */
     callEnded: (at: number) =>
       serially(async () => {
@@ -306,6 +308,9 @@ export function createConversations(
 
     /** Resolves once every change asked for so far is done, those that timers started included. */
     settled: () => serially(() => undefined),
+
+    /** Where the Conversation closed last ended, from those kept once loaded: the next one starts no earlier. */
+    lastEnd: () => previousEnd,
   };
 }
 

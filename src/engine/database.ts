@@ -48,6 +48,16 @@ const MIGRATIONS: readonly (readonly string[])[] = [
     // on): their times only, never a number or a contact.
     'CREATE TABLE phone_calls (started_at INTEGER NOT NULL, ended_at INTEGER)',
   ],
+  [
+    // The frames that Capture received while the Audio timeline held, until it has caught up with them: numbered in the
+    // order they came, with the number of the connection that brought them, and when each came, as it ended.
+    `CREATE TABLE held_audio (
+      id INTEGER PRIMARY KEY,
+      connection INTEGER NOT NULL,
+      arrived_at INTEGER NOT NULL,
+      opus BLOB NOT NULL
+    )`,
+  ],
 ];
 
 /** Brings the database to the current schema, each migration in a transaction of its own. */

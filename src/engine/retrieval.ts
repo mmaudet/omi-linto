@@ -29,8 +29,16 @@ const WINDOW_RECORDS = 2_700;
  * of a window loses, some 20 seconds of speech at most.
  */
 const SELF_FREEING_WINDOW_RECORDS = 270;
-/** How long the Retrieval waits for each answer of the Device before it gives up, until the next connection. */
+/** How long the Retrieval waits for each answer of the Device before it fails. */
 const REPLY_TIMEOUT_MS = 10_000;
+/**
+ * How long the Retrieval waits before it tries again after a failure, and how long it goes on trying while the Device
+ * stays connected. The Audio timeline holds Capture's audio until the Retrieval settles, and a Device that stops
+ * answering as the wearer walks away is often still connected when the phone gives up waiting for it: the disconnection
+ * then comes before the Retrieval settles. Each wait keeps the phone awake.
+ */
+const RETRY_MS = 5_000;
+const RETRY_FOR_MS = 60_000;
 /**
  * How long the Retrieval waits before it asks again a Device that is not ready, and how long it goes on asking: each
  * wait keeps the phone awake, and at each question the firmware first waits up to 5 s for its SD card
@@ -45,32 +53,63 @@ const NOT_READY_FOR_MS = 60_000;
  * records after the other. The Device frees a window only once the phone has kept it durably and told it so: a
  * disconnection, or the app's end, makes the next Retrieval start again from the first record not freed. A Device
  * whose firmware predates this custody frees records as it sends them: a disconnection loses the window under way.
+ * After a failure, the Retrieval tries again while the Device stays connected, for RETRY_FOR_MS at most. Unless the
+ * Device disconnects first, the Retrieval settles: `settled` learns when the Retrieval that caught up started, or null
+ * if it could not catch up.
  */
 export function createRetrieval(
   { timers, clock, logger }: EnginePorts,
   store: Store<RetrievalState>,
-  retrievedAudio: RetrievedAudio,
+  retrievedAudio: Pick<RetrievedAudio, 'frontier' | 'keep'>,
+  settled: (retrievedAt: number | null) => Promise<void>,
 ) {
   return {
     /** Retrieves the Offline recordings of the Device just connected; the returned function stops when it disconnects. */
     start(connection: LinkConnection): Unsubscribe {
-      const replies = createReplies(timers);
+      // The Device recorded until the phone came back: the records it dated by its time since it started are dated from
+      // here, however long it then takes to be ready.
+      const retrievedAt = clock.now();
+      let replies = createReplies(timers);
       let stopped = false;
       let unsubscribe: Unsubscribe;
       try {
-        unsubscribe = connection.subscribe(STORAGE_SERVICE, STORAGE_CONTROL, replies.push);
+        unsubscribe = connection.subscribe(STORAGE_SERVICE, STORAGE_CONTROL, (value) => replies.push(value));
       } catch (error) {
-        logger.write({ level: 'warn', event: 'retrieval.failed', details: { reason: reasonOf(error) } });
+        logger.write({ level: 'warn', event: 'retrieval.failed', details: { reason: reasonOf(error), retrying: false } });
+        void settled(null);
         return () => undefined;
       }
-      retrieve(connection, replies)
-        .catch((error: unknown) => {
-          if (stopped) return;
-          store.update(() => null);
-          logger.write({ level: 'warn', event: 'retrieval.failed', details: { reason: reasonOf(error) } });
-          // The Device may still be sending a window the phone no longer waits for.
-          connection.write(STORAGE_SERVICE, STORAGE_CONTROL, stopCommand()).catch(() => undefined);
-        })
+
+      /** Retrieves, and after a failure tries again every RETRY_MS, for RETRY_FOR_MS at most. */
+      async function retrieveAgainAfterFailures(): Promise<number | null> {
+        let failingSince: number | null = null;
+        for (;;) {
+          try {
+            return await retrieve(connection, replies, retrievedAt);
+          } catch (error) {
+            if (stopped) throw error;
+            failingSince ??= clock.now();
+            const retrying = clock.now() - failingSince < RETRY_FOR_MS;
+            store.update(() => null);
+            logger.write({ level: 'warn', event: 'retrieval.failed', details: { reason: reasonOf(error), retrying } });
+            // The Device may still be sending a window the phone no longer waits for: until the next try, what it sends
+            // is no answer to anything.
+            replies.close(new Error('The Retrieval failed'));
+            connection.write(STORAGE_SERVICE, STORAGE_CONTROL, stopCommand()).catch(() => undefined);
+            if (!retrying) throw error;
+            await new Promise<void>((resolve) => timers.after(RETRY_MS, resolve));
+            if (stopped) throw error;
+            replies = createReplies(timers);
+          }
+        }
+      }
+
+      retrieveAgainAfterFailures()
+        // Records kept by a Retrieval that caught up as the Device disconnected wait for the next to settle.
+        .then(
+          (caughtUpFrom) => (stopped ? undefined : settled(caughtUpFrom)),
+          () => (stopped ? undefined : settled(null)),
+        )
         // Until the next connection, what the Device sends is no answer to anything.
         .finally(() => replies.close(new Error('The Retrieval has ended')));
       return () => {
@@ -82,7 +121,11 @@ export function createRetrieval(
     },
   };
 
-  async function retrieve(connection: LinkConnection, replies: Replies) {
+  /**
+   * Retrieves the Offline recordings, as the Retrieval that started at `retrievedAt`, and returns when it started if
+   * it caught up, or null.
+   */
+  async function retrieve(connection: LinkConnection, replies: Replies, retrievedAt: number): Promise<number | null> {
     async function ask(command: Uint8Array): Promise<StorageNotice> {
       await connection.write(STORAGE_SERVICE, STORAGE_CONTROL, command);
       return replies.next();
@@ -120,13 +163,12 @@ export function createRetrieval(
     }
 
     const info = await askInfoWhenReady();
-    if (!info) return;
+    if (!info) return null;
     if (info.recordBytes !== RECORD_BYTES) {
       logger.write({ level: 'info', event: 'retrieval.unsupported', details: { recordBytes: info.recordBytes } });
-      return;
+      return null;
     }
     const { ringId } = info;
-    const retrievedAt = clock.now();
     const ring = ringId ?? `unnamed-${retrievedAt}`;
     const windowRecords = ringId === null ? SELF_FREEING_WINDOW_RECORDS : WINDOW_RECORDS;
 
@@ -194,7 +236,7 @@ export function createRetrieval(
     }
     store.update(() => ({ status: 'caughtUp' }));
     logger.write({ level: 'info', event: 'retrieval.caughtUp', details: { records: next - first } });
-    await retrievedAudio.cutConversations(retrievedAt);
+    return retrievedAt;
   }
 }
 

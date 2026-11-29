@@ -132,6 +132,9 @@ describe('Retrieval', () => {
     timers.advance(2_000);
     device.resumeTransfer();
     await catchUp();
+    // The Conversation closes once its silence has lasted.
+    timers.advance(SILENCE_DURATION_MS);
+    await catchUp();
 
     expect(device.recordsKept).toBe(0);
     expect(engine.getState().conversations).toEqual([closedSpeechConversation(heardAt)]);
@@ -149,6 +152,9 @@ describe('Retrieval', () => {
     timers.advance(1_000);
 
     device.comeBackInRange();
+    await catchUp();
+    // The Conversation closes once its silence has lasted.
+    timers.advance(SILENCE_DURATION_MS);
     await catchUp();
 
     // The Device counts whole seconds since it started, for each record and for the last one, which the others are

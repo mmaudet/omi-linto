@@ -1,15 +1,13 @@
 import { createAudioFeed } from './audio-feed';
 import type { CallDetection } from './call-detection';
-import type { Clock } from './clock';
 import { createConversations, type Conversations } from './conversations';
 import type { EnginePorts } from './engine';
 import { reasonOf } from './errors';
 import { readStorageRecords, type StorageRecord } from './omi';
 import type { OpusDecoder } from './opus';
-import { createQueue } from './queue';
 import type { Conversation } from './state';
 import { createStore } from './store';
-import type { Timers } from './timers';
+import { createTimelineTime } from './timeline-time';
 
 /** A window of records that Retrieval received, kept in the database with its bytes until it is cut into Conversations. */
 export interface RetrievedWindow {
@@ -37,22 +35,26 @@ interface NewestSinceStart {
   readonly retrievedAt: number;
 }
 
+/** A record of the Offline recordings, with about when its last frame ended, in milliseconds since the Unix epoch. */
+export interface DatedRecord {
+  readonly end: number;
+  readonly frames: readonly Uint8Array[];
+}
+
 /**
- * The Offline recordings that Retrieval received: kept until the Retrieval has caught up, then cut into Conversations
- * at the times the Device recorded them, as Capture does with the audio it receives, and at the phone calls' starts and
- * ends. They are cut apart from Capture's audio, not yet on one Audio timeline with it
- * (docs/adr/0005-one-audio-timeline.md), so that their Conversations and Capture's can overlap.
+ * The Offline recordings that Retrieval received: kept until the Retrieval has caught up, then handed to the Audio
+ * timeline in the order the Device recorded them (docs/adr/0005-one-audio-timeline.md). Those the timeline has passed
+ * already, as when a Retrieval settled without them, are cut into Conversations apart, at the times the Device recorded
+ * them, as Capture does with the audio it receives, and at the phone calls' starts and ends.
  */
 export function createRetrievedAudio(
   ports: EnginePorts,
   openDecoder: () => OpusDecoder,
   conversations: Conversations,
   silenceDuration: () => number,
-  callDetection: Pick<CallDetection, 'boundaries' | 'forgetBefore'>,
+  callDetection: Pick<CallDetection, 'boundaries'>,
 ) {
   const { database, voiceActivity, logger } = ports;
-  /** One cut at a time: each cuts the windows kept by the time it starts. */
-  const enqueue = createQueue();
 
   async function windowsKept(): Promise<RetrievedWindow[]> {
     const rows = await database.all<WindowRow>(
@@ -94,14 +96,13 @@ export function createRetrievedAudio(
   }
 
   /**
-   * Cuts the windows kept into Conversations, then forgets them. The audio ends where the Retrieval that caught up
-   * started, `retrievedAt`: the Device had come back then.
+   * Cuts the records of `windows` that end by `until` into Conversations of their own, which join the list at their
+   * times. Their audio ends there at the latest: the Audio timeline held from then on.
    */
-  async function cut(retrievedAt: number) {
-    const windows = await windowsKept();
-    if (windows.length === 0) return;
-    // The Conversations of audio that happened earlier: they wait for silences by the audio's time.
-    const time = createAudioTime();
+  async function cutApart(windows: readonly RetrievedWindow[], until: number) {
+    // The Conversations of audio that happened earlier: they wait for silences by the audio's time, which never goes on
+    // with the clock.
+    const time = createTimelineTime(ports);
     const cutOut = createStore<readonly Conversation[]>([]);
     const cutter = createConversations({ ...ports, clock: time, timers: time }, cutOut, silenceDuration);
     const feed = createAudioFeed(cutter, voiceActivity);
@@ -109,9 +110,9 @@ export function createRetrievedAudio(
     const newest = await newestSinceStart(windows);
     const boundaries = await callDetection.boundaries();
 
-    /** Splits the audio at the calls' starts and ends up to `until`, as Capture does when the phone tells them. */
-    async function splitAtCallsUntil(until: number) {
-      for (let next = boundaries[0]; next && next.at <= until; next = boundaries[0]) {
+    /** Splits the audio at the calls' starts and ends up to `upTo`, as Capture does when the phone tells them. */
+    async function splitAtCallsUntil(upTo: number) {
+      for (let next = boundaries[0]; next && next.at <= upTo; next = boundaries[0]) {
         boundaries.shift();
         // The silences that have lasted by then close their Conversations first.
         time.advanceTo(next.at);
@@ -123,6 +124,7 @@ export function createRetrievedAudio(
     let failures = 0;
     for (const window of windows) {
       for (const record of await recordsOf(window)) {
+        if (endOf(record, newest) > until) continue;
         const frames: { opus: Uint8Array; samples: Float32Array }[] = [];
         for (const opus of record.frames) {
           try {
@@ -147,16 +149,12 @@ export function createRetrievedAudio(
     }
     // The audio ends: speech cut off ends there. A call that goes on is Capture's from there on, and the last
     // Conversation closes once its silence has lasted.
-    await cutter.captureEnded();
-    await splitAtCallsUntil(retrievedAt);
-    await cutter.callEnded(Math.max(retrievedAt, time.now()));
+    await cutter.audioEnded();
+    await splitAtCallsUntil(until);
+    await cutter.callEnded(Math.max(until, time.now()));
     time.advanceTo(time.now() + silenceDuration());
     await cutter.settled();
-    // Should the app end before the windows are forgotten, the next cut would add their Conversations a second time.
     await conversations.addClosed(cutOut.get());
-    for (const window of windows) {
-      await database.run('DELETE FROM retrieved_windows WHERE ring = ? AND start_seq = ?', [window.ring, window.start]);
-    }
     logger.write({
       level: 'info',
       event: 'retrieval.cut',
@@ -165,6 +163,31 @@ export function createRetrievedAudio(
   }
 
   return {
+    /**
+     * Hands the records kept to `take`, one after the other in the order the Device recorded them, dated. Returns the
+     * windows they came in, to forget once their audio is in Conversations.
+     */
+    async eachRecord(take: (record: DatedRecord) => Promise<void>): Promise<RetrievedWindow[]> {
+      const windows = await windowsKept();
+      const newest = await newestSinceStart(windows);
+      for (const window of windows) {
+        for (const record of await recordsOf(window)) await take({ end: endOf(record, newest), frames: record.frames });
+      }
+      return windows;
+    },
+
+    cutApart,
+
+    /**
+     * Forgets windows whose audio is in Conversations. Should the app end before, the next Retrieval that catches up
+     * would add it a second time.
+     */
+    async forget(windows: readonly RetrievedWindow[]): Promise<void> {
+      for (const { ring, start } of windows) {
+        await database.run('DELETE FROM retrieved_windows WHERE ring = ? AND start_seq = ?', [ring, start]);
+      }
+    },
+
     /** Where the records kept of the ring `ring` end, as a sequence number, or null if none are kept. */
     async frontier(ring: string): Promise<number | null> {
       const [row] = await database.all<{ frontier: number | null }>(
@@ -181,54 +204,7 @@ export function createRetrievedAudio(
         [window.ring, window.start, window.records, window.retrievedAt, bytes],
       );
     },
-
-    /**
-     * Cuts the windows kept into Conversations, once the Retrieval that started at `retrievedAt` has caught up: the
-     * Device has then freed every window kept, so that none is needed any more to tell it where the phone stands. The
-     * calls that ended before then are forgotten: no audio retrieved later falls in them.
-     */
-    cutConversations(retrievedAt: number): Promise<void> {
-      return enqueue(async () => {
-        try {
-          await cut(retrievedAt);
-          await callDetection.forgetBefore(retrievedAt);
-        } catch (error) {
-          logger.write({ level: 'error', event: 'retrieval.cutFailed', details: { reason: reasonOf(error) } });
-        }
-      });
-    },
   };
 }
 
 export type RetrievedAudio = ReturnType<typeof createRetrievedAudio>;
-
-/**
- * The time of audio recorded earlier, as a clock and timers that move on only as the audio is played through: due
- * callbacks run in the order of their times.
- */
-function createAudioTime(): Clock & Timers & { advanceTo(time: number): void } {
-  let now = 0;
-  let waiting: { readonly at: number; readonly callback: () => void }[] = [];
-  return {
-    now: () => now,
-    after(ms, callback) {
-      const timer = { at: now + ms, callback };
-      waiting.push(timer);
-      return () => {
-        waiting = waiting.filter((other) => other !== timer);
-      };
-    },
-    advanceTo(time) {
-      for (;;) {
-        let next = waiting[0];
-        for (const timer of waiting) if (next && timer.at < next.at) next = timer;
-        if (!next || next.at > time) break;
-        const due = next;
-        waiting = waiting.filter((other) => other !== due);
-        now = Math.max(now, due.at);
-        due.callback();
-      }
-      now = Math.max(now, time);
-    },
-  };
-}

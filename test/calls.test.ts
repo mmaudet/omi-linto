@@ -213,19 +213,22 @@ describe('Calls', () => {
     await catchUp();
 
     // Without the call, the speech heard after it would be in the same Conversation as the speech heard during it. The
-    // Call cut from the retrieved audio overlaps the one Capture kept, until both are on one Audio timeline (#10).
-    expect(engine.getState().conversations).toEqual([
+    // speech retrieved from the call joins the Call that Capture started: one Audio timeline (ADR 0005).
+    const conversations = engine.getState().conversations;
+    expect(conversations).toEqual([
       expect.objectContaining({
         startedAt: around(heardAfterCallAt + SPEECH_START_MS, RECORD_TIME_TOLERANCE_MS),
         state: 'pending',
         call: false,
       }),
       closedCall(callStart, callEnd),
-      closedCall(callStart, callEnd),
     ]);
+    const { packets } = audioOf(conversations[1]);
+    const duringCall = excerpt(speech, 1_000, SPEECH_END_MS - 400);
+    expect(indexOfRun(packets.slice(indexOfRun(packets, duringCall) + duringCall.length), duringCall)).not.toBe(-1);
   });
 
-  it('ends where the Device came back the Call cut from audio retrieved while the call goes on', async () => {
+  it('keeps the Call that audio retrieved while the call goes on opens until the call ends', async () => {
     const { engine, device, telephony, timers, play, catchUp } = await engineWithCallDetection();
     device.goOutOfRange();
     await catchUp();
@@ -235,12 +238,16 @@ describe('Calls', () => {
     await catchUp();
     await play(device, [...speech, ...silence(5_000)]);
     timers.advance(60_000);
-    const backAt = timers.now();
 
     device.comeBackInRange();
     await catchUp();
+    expect(engine.getState().conversations).toEqual([expect.objectContaining({ state: 'inProgress', call: true })]);
 
-    expect(engine.getState().conversations).toEqual([closedCall(callStart, backAt)]);
+    await play(device, silence(5_000));
+    const callEnd = timers.now();
+    telephony.endCall();
+    await catchUp();
+    expect(engine.getState().conversations).toEqual([closedCall(callStart, callEnd)]);
   });
 
   it('opens another Call for what the Device hears after the user closed one during the call', async () => {
