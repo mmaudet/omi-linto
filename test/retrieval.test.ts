@@ -147,33 +147,6 @@ describe('Retrieval', () => {
     expect(engine.getState().conversations).toEqual([closedSpeechConversation(heardAt)]);
   });
 
-  it('dates the Offline recordings of a Device whose clock is not set by when the phone comes back', async () => {
-    const test = await pairedEngine({ clockSet: false });
-    const { engine, device, timers, play, catchUp } = test;
-    device.goOutOfRange();
-    await catchUp();
-    timers.advance(60_000);
-    const heardAt = timers.now();
-    await play(device, speech);
-    // The phone comes back as the Device writes its last record, a second after the last frame.
-    timers.advance(1_000);
-
-    device.comeBackInRange();
-    await catchUp();
-    // The Conversation closes once its silence has lasted.
-    timers.advance(SILENCE_DURATION_MS);
-    await catchUp();
-
-    // The Device counts whole seconds since it started, for each record and for the last one, which the others are
-    // dated from.
-    expect(engine.getState().conversations).toEqual([
-      {
-        ...closedSpeechConversation(heardAt),
-        startedAt: around(heardAt + SPEECH_START_MS, 2 * RECORD_TIME_TOLERANCE_MS),
-      },
-    ]);
-  });
-
   it('does not retrieve again records the phone kept when the Device never heard that it kept them', async () => {
     const test = await pairedEngine();
     const { engine, device, catchUp } = test;

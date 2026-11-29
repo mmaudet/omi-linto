@@ -2,7 +2,7 @@ import { useLocalSearchParams } from 'expo-router';
 
 import { AudioPlayer } from '@/ui/audio-player';
 import { Body, Heading, Screen } from '@/ui/components';
-import { durationAndState } from '@/ui/duration-and-state';
+import { durationAndState, startedAt } from '@/ui/duration-and-state';
 import { useEngineState } from '@/ui/engine';
 import { useDateTimeFormatter, useStrings } from '@/ui/strings';
 import { Transcript } from '@/ui/transcript';
@@ -26,10 +26,11 @@ export default function ConversationScreen() {
   const details = durationAndState(conversation, strings);
   return (
     <Screen>
-      <Heading>{formatDateTime(conversation.startedAt)}</Heading>
+      <Heading>{startedAt(conversation, formatDateTime(conversation.startedAt), strings)}</Heading>
       <Body muted accessibilityLabel={details.label}>
         {details.text}
       </Body>
+      {conversation.approximateDate && <Body muted>{strings.conversation.approximateExplanation}</Body>}
       {conversation.call && <Body muted>{strings.conversation.callExplanation}</Body>}
       {conversation.audioUri ? (
         <AudioPlayer uri={conversation.audioUri} />

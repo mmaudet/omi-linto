@@ -22,6 +22,7 @@ function closedCall(startedAt: number, endedAt: number) {
     state: 'pending',
     audioUri: expect.any(String),
     call: true,
+    approximateDate: false,
   };
 }
 

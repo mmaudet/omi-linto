@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { Conversation, EngineCommands } from '@/engine';
 import { Body, Button, Card, Heading, Screen } from '@/ui/components';
-import { durationAndState } from '@/ui/duration-and-state';
+import { durationAndState, startedAt as startedAtText } from '@/ui/duration-and-state';
 import { useEngine, useEngineState } from '@/ui/engine';
 import { useDateTimeFormatter, useStrings, type Strings } from '@/ui/strings';
 import { usePalette } from '@/ui/theme';
@@ -50,7 +50,7 @@ interface Props {
 function ConversationCard({ conversation, commands, strings, formatDateTime }: Props) {
   const router = useRouter();
   const palette = usePalette();
-  const startedAt = formatDateTime(conversation.startedAt);
+  const startedAt = startedAtText(conversation, formatDateTime(conversation.startedAt), strings);
   const details = durationAndState(conversation, strings);
   return (
     <Card>

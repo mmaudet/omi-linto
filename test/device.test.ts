@@ -77,7 +77,7 @@ describe('Device', () => {
   it('stays connected when the battery level cannot be read', async () => {
     const { engine, bluetooth } = await createTestEngine();
     const device = bluetooth.addDevice({ batteryLevel: 76 });
-    device.failNextRead();
+    device.failNextBatteryRead();
 
     await scanAndPair(engine, device);
 

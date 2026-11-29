@@ -84,6 +84,19 @@ export interface Conversation {
   readonly audioUri: string | null;
   /** Whether it is a Call: it then covers a phone call, from the call's start to its end. */
   readonly call: boolean;
+  /**
+   * Whether its times are estimates: some of its audio is from Offline recordings that the Device dated by a clock
+   * that was not set, or wrong in a way the phone could not correct.
+   */
+  readonly approximateDate: boolean;
+}
+
+/** Audio that the Device overwrote, unsent, because its storage was full, as the phone last learnt of it. */
+export interface LostAudio {
+  /** About how much audio was lost. */
+  readonly durationMs: number;
+  /** When the phone learnt of it, in milliseconds since the Unix epoch. */
+  readonly learntAt: number;
 }
 
 export interface Settings {
@@ -107,6 +120,8 @@ export type RetrievalState =
 export interface EngineState {
   readonly device: DeviceState;
   readonly retrieval: RetrievalState;
+  /** The last loss of audio the phone learnt of, or null if it never learnt of one. */
+  readonly lostAudio: LostAudio | null;
   readonly notificationAccess: NotificationAccess;
   readonly callAccess: CallAccess;
   /** Newest first. */

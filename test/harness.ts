@@ -200,6 +200,7 @@ export function closedConversation(startedAt: number, durationMs: number, startT
     state: 'pending',
     audioUri: expect.any(String),
     call: false,
+    approximateDate: false,
   };
 }
 

@@ -23,6 +23,7 @@ export type {
   DeviceState,
   EngineState,
   LinToTokenState,
+  LostAudio,
   NearbyDevice,
   NotificationAccess,
   PairedDevice,

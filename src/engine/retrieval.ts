@@ -1,7 +1,9 @@
 import { concat } from './bytes';
+import { setDeviceClock, type DeviceClock } from './device-clock';
 import type { LinkConnection, Unsubscribe } from './device-link';
 import type { EnginePorts } from './engine';
 import { reasonOf } from './errors';
+import type { LostAudioCounter } from './lost-audio';
 import {
   advanceCommand,
   infoCommand,
@@ -56,19 +58,32 @@ const NOT_READY_FOR_MS = 60_000;
  * After a failure, the Retrieval tries again while the Device stays connected, unless it has been failing for
  * RETRY_FOR_MS without keeping a window. Unless the Device disconnects first, the Retrieval settles: `settled` learns
  * when the Retrieval that caught up started, or null if it could not catch up.
+ * At each connection, the phone first reads the Device's clock, then sets it to the phone's time, as the official app
+ * does, even should it retrieve nothing: the records the Device wrote before keep the time of the clock it had, which
+ * the phone corrects by how far behind it found it (device-clock.ts). Each answer to INFO tells `lostAudio` how many
+ * records the Device overwrote, and the end of the Retrieval, that it may tell the user.
  */
 export function createRetrieval(
-  { timers, clock, logger }: EnginePorts,
+  ports: EnginePorts,
   store: Store<RetrievalState>,
-  retrievedAudio: Pick<RetrievedAudio, 'frontier' | 'keep'>,
-  settled: (retrievedAt: number | null) => Promise<void>,
+  {
+    retrievedAudio,
+    lostAudio,
+    settled,
+  }: {
+    retrievedAudio: Pick<RetrievedAudio, 'frontier' | 'keep'>;
+    lostAudio: Pick<LostAudioCounter, 'revealed' | 'retrievalEnded'>;
+    settled: (retrievedAt: number | null) => Promise<void>;
+  },
 ) {
+  const { timers, clock, logger } = ports;
   return {
     /** Retrieves the Offline recordings of the Device just connected; the returned function stops when it disconnects. */
     start(connection: LinkConnection): Unsubscribe {
       // The Device recorded until the phone came back: the records it dated by its time since it started are dated from
       // here, however long it then takes to be ready.
       const retrievedAt = clock.now();
+      const clockSet = setDeviceClock(ports, connection);
       let replies = createReplies(timers);
       let stopped = false;
       let unsubscribe: Unsubscribe;
@@ -80,15 +95,20 @@ export function createRetrieval(
         return () => undefined;
       }
 
-      /** Retrieves, and after a failure tries again every RETRY_MS, for RETRY_FOR_MS at most without keeping a window. */
+      /**
+       * Retrieves once the phone has set the Device's clock, and after a failure tries again every RETRY_MS, for
+       * RETRY_FOR_MS at most without keeping a window.
+       */
       async function retrieveAgainAfterFailures(): Promise<number | null> {
+        const deviceClock: ConnectionClock = { ...(await clockSet) };
+        if (stopped) throw new Error('The Device disconnected');
         let failingSince: number | null = null;
         function windowKept() {
           failingSince = null;
         }
         for (;;) {
           try {
-            return await retrieve(connection, replies, retrievedAt, windowKept);
+            return await retrieve(connection, replies, retrievedAt, deviceClock, windowKept);
           } catch (error) {
             if (stopped) throw error;
             failingSince ??= clock.now();
@@ -113,8 +133,11 @@ export function createRetrieval(
           (caughtUpFrom) => (stopped ? undefined : settled(caughtUpFrom)),
           () => (stopped ? undefined : settled(null)),
         )
-        // Until the next connection, what the Device sends is no answer to anything.
-        .finally(() => replies.close(new Error('The Retrieval has ended')));
+        .finally(() => {
+          // Until the next connection, what the Device sends is no answer to anything.
+          replies.close(new Error('The Retrieval has ended'));
+          return lostAudio.retrievalEnded(retrievedAt);
+        });
       return () => {
         stopped = true;
         unsubscribe();
@@ -126,12 +149,14 @@ export function createRetrieval(
 
   /**
    * Retrieves the Offline recordings, as the Retrieval that started at `retrievedAt`, and returns when it started if
-   * it caught up, or null. `windowKept` learns of each window kept on the phone's storage.
+   * it caught up, or null. `deviceClock` learns where the records written once the phone set the clock start, and
+   * `windowKept` of each window kept on the phone's storage.
    */
   async function retrieve(
     connection: LinkConnection,
     replies: Replies,
     retrievedAt: number,
+    deviceClock: ConnectionClock,
     windowKept: () => void,
   ): Promise<number | null> {
     async function ask(command: Uint8Array): Promise<StorageNotice> {
@@ -139,10 +164,28 @@ export function createRetrieval(
       return replies.next();
     }
 
+    /**
+     * Learns from the Device's answer to INFO where the records written once the phone set its clock start, the first
+     * time, and how many records it overwrote.
+     */
+    async function infoReceived(info: StorageInfo): Promise<StorageInfo> {
+      // The Device wrote the records from the first INFO's on once the phone had set its clock.
+      if (deviceClock.set && deviceClock.clock.setFrom === null) {
+        deviceClock.clock = { ...deviceClock.clock, setFrom: info.writeSeq };
+      }
+      // A firmware whose records the phone cannot read says nothing it can trust.
+      if (info.recordBytes !== RECORD_BYTES) return info;
+      // The Retrieval goes on without the loss, should the phone fail to keep it.
+      await lostAudio.revealed(info.ringId, info.droppedRecords, retrievedAt).catch((error: unknown) => {
+        logger.write({ level: 'error', event: 'retrieval.lossNotKept', details: { reason: reasonOf(error) } });
+      });
+      return info;
+    }
+
     async function askInfo(): Promise<StorageInfo> {
       const reply = await ask(infoCommand());
       if (reply.kind !== 'info') throw unexpected(reply);
-      return reply.info;
+      return infoReceived(reply.info);
     }
 
     /**
@@ -155,7 +198,7 @@ export function createRetrieval(
         const reply = await ask(infoCommand());
         if (reply.kind === 'info') {
           if (notReadySince !== null) store.update(() => null);
-          return reply.info;
+          return infoReceived(reply.info);
         }
         if (!acknowledged(reply, STORAGE_NOT_READY)) throw unexpected(reply);
         if (notReadySince === null) {
@@ -229,7 +272,8 @@ export function createRetrieval(
         const end = start + begin.count;
         if (reply.kind !== 'done' || reply.status !== STORAGE_OK || reply.next !== end) throw unexpected(reply);
         if (received !== begin.count * RECORD_BYTES) throw new Error(`The Device sent ${received} bytes`);
-        await retrievedAudio.keep({ ring, start, records: begin.count, retrievedAt }, concat(parts));
+        const window = { ring, start, records: begin.count, retrievedAt, clock: deviceClock.clock };
+        await retrievedAudio.keep(window, concat(parts));
         windowKept();
         await advance(end);
         return end;
@@ -247,6 +291,15 @@ export function createRetrieval(
     logger.write({ level: 'info', event: 'retrieval.caughtUp', details: { records: next - first } });
     return retrievedAt;
   }
+}
+
+/**
+ * The Device's clock at a connection, as the phone found it, and whether the phone set it: the Retrieval learns from
+ * which record on.
+ */
+interface ConnectionClock {
+  clock: DeviceClock;
+  readonly set: boolean;
 }
 
 /** Whether the Device answered a command with `status`. */

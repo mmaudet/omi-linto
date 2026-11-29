@@ -1,7 +1,7 @@
 import { PermissionsAndroid, Platform } from 'react-native';
 
 import type { Notice, Notifications } from '@/engine';
-import { currentStrings } from '@/ui/strings';
+import { currentStrings, roundedLoss } from '@/ui/strings';
 
 import { notificationsEnabled, showNotice, type NotificationContent } from '../../modules/background';
 import { requestPermission } from './android-permissions';
@@ -28,9 +28,11 @@ export const androidNotifications: Notifications = {
 };
 
 function contentOf(notice: Notice): NotificationContent {
-  const { notices } = currentStrings();
+  const { notices, duration } = currentStrings();
   switch (notice.kind) {
     case 'batteryLow':
       return { channelName: notices.channel, ...notices.batteryLow(notice.level) };
+    case 'audioLost':
+      return { channelName: notices.channel, ...notices.audioLost(duration.long(roundedLoss(notice.durationMs))) };
   }
 }

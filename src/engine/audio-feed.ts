@@ -65,12 +65,15 @@ export function createAudioFeed(conversations: Conversations, voiceActivity: Voi
       return timeOf(fed + samples);
     },
 
-    /** Hands over the next frame, `samples` as decoded, then the speech the detector found once it heard them. */
-    async take(opus: Uint8Array, samples: Float32Array) {
+    /**
+     * Hands over the next frame, `samples` as decoded, then the speech the detector found once it heard them.
+     * `approximate` says that the frame's time is an estimate.
+     */
+    async take(opus: Uint8Array, samples: Float32Array, approximate = false) {
       const start = timeOf(fed);
       fed += samples.length;
       // The frame first: the speech found in it may open a Conversation that starts before it.
-      await conversations.heard({ opus, start, end: timeOf(fed) });
+      await conversations.heard({ opus, start, end: timeOf(fed) }, approximate);
       for (const event of await detector.push(samples)) {
         const at = timeOf(event.sample);
         if (event.kind === 'start') await conversations.speechStarted(at);

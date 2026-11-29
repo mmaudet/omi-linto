@@ -27,6 +27,15 @@ const RECORD_BYTES = 444;
 const RECORD_FRAMES_BYTES = 440;
 /** Set in a record's time while the Device's clock is not set: the time is then in seconds since it started. */
 const SINCE_START = 0x8000_0000;
+/** The Device takes its clock's time for a record only from this time on, in seconds (OMI_TS_MIN_UTC in custody.h). */
+const MIN_CLOCK_TIME = 1_700_000_000;
+
+// The time sync service (transport.c): the phone writes the time, in seconds since the Unix epoch on 4 bytes in the
+// Device's byte order, little-endian, and reads the Device's time the same way, 0 while its clock is not set. The
+// Device keeps the time written, and on each start sets its clock to it again (rtc.c).
+const TIME_SERVICE = '19b10030-e8f2-537e-4f6c-d104768a1214';
+const TIME_WRITE = '19b10031-e8f2-537e-4f6c-d104768a1214';
+const TIME_READ = '19b10032-e8f2-537e-4f6c-d104768a1214';
 /** The Device writes the record it is filling once no frame has come for a second (STORAGE_PACK_IDLE_FLUSH_MS). */
 const IDLE_FLUSH_MS = 1_000;
 /** Every capability of version 1 of the protocol (OMI_CAP_SUPPORTED_MASK), the phone's acknowledgement first. */
@@ -57,6 +66,14 @@ export interface FakeDeviceOptions {
   readonly custody?: boolean;
   /** Whether the Device's clock is set, as the official app sets it; true by default. */
   readonly clockSet?: boolean;
+  /** How far ahead of the world's time the Device's clock runs, when set; 0 by default. */
+  readonly clockAheadMs?: number;
+  /** Whether the firmware has the time sync service, through which the phone reads and sets its clock; true by default. */
+  readonly timeService?: boolean;
+  /** How many records the ring holds: once it is full, each record written overwrites the oldest. */
+  readonly capacity?: number;
+  /** Whether the firmware has the storage service, through which the phone retrieves its records; true by default. */
+  readonly storageService?: boolean;
 }
 
 type Listener = (value: Uint8Array) => void;
@@ -80,16 +97,25 @@ export class FakeDevice {
   private readonly mtu: number;
   private readonly lossEvery: number | null;
   private readonly custody: boolean;
-  private readonly clockSet: boolean;
-  /** When the Device started, in milliseconds since the Unix epoch. */
-  private readonly startedAt: number;
+  private readonly timeService: boolean;
+  private readonly storageService: boolean;
+  private readonly capacity: number;
+  /** When the Device last started, in milliseconds since the Unix epoch. */
+  private startedAt: number;
+  /** The Device's clock: the time it showed when the world's time was `at`; null while it is not set. */
+  private clock: { time: number; at: number } | null;
+  /** The time last written to the Device, in seconds, which it sets its clock to again when it starts. */
+  private keptTime: number | null;
+  /** The records the Device overwrote because the ring was full, since the ring began (dropped_packets in sd_card.c). */
+  private dropped = 0;
+  private readonly clockWrites: number[] = [];
   /** Tells the phone's Bluetooth that the Device advertises again, so that a connection it waits to make can be made. */
   private readonly onAdvertising: () => void;
   /** The time of the world, which the Device's clock keeps, in milliseconds since the Unix epoch. */
   private readonly now: () => number;
   private switchedOn = true;
   private inRange = true;
-  private readWillFail = false;
+  private batteryReadWillFail = false;
   private connectionWillFail = false;
   /** The firmware numbers every audio notification, on 16 bits that wrap around. */
   private nextPacketId = 0;
@@ -122,10 +148,24 @@ export class FakeDevice {
     this.mtu = options.mtu ?? 512;
     this.lossEvery = options.lossEvery ?? null;
     this.custody = options.custody ?? true;
-    this.clockSet = options.clockSet ?? true;
+    this.timeService = options.timeService ?? true;
+    this.storageService = options.storageService ?? true;
+    this.capacity = options.capacity ?? RING_CAPACITY;
     this.onAdvertising = onAdvertising;
     this.now = now;
     this.startedAt = now();
+    this.clock = (options.clockSet ?? true) ? { time: now() + (options.clockAheadMs ?? 0), at: now() } : null;
+    this.keptTime = this.clock ? Math.floor(this.clock.time / 1000) : null;
+  }
+
+  /** The times the phone wrote to the Device's clock, in seconds since the Unix epoch, oldest first. */
+  get clockTimesWritten(): readonly number[] {
+    return this.clockWrites;
+  }
+
+  /** The time of the Device's clock, in milliseconds since the Unix epoch, or null while it is not set. */
+  private clockTime(at: number): number | null {
+    return this.clock ? this.clock.time + (at - this.clock.at) : null;
   }
 
   /**
@@ -162,13 +202,24 @@ export class FakeDevice {
     };
   }
 
+  /** Switched off, the Device loses the record it was filling, unless it has written it already. */
   switchOff(): void {
+    this.flushIfIdle();
+    this.packed = { bytes: new Uint8Array(RECORD_FRAMES_BYTES), length: 0, lastFrameAt: 0 };
     this.switchedOn = false;
     this.ready = true;
     this.dropConnection();
   }
 
+  /**
+   * Switched on after it was off, the Device starts again: it counts its time since it started afresh, and sets its
+   * clock to the time last written to it, which is behind by as long as it ran since.
+   */
   switchOn(): void {
+    if (!this.switchedOn) {
+      this.startedAt = this.now();
+      this.clock = this.keptTime === null ? null : { time: this.keptTime * 1000, at: this.now() };
+    }
     this.switchedOn = true;
     this.advertiseIfFree();
   }
@@ -223,9 +274,9 @@ export class FakeDevice {
     this.connectionWillFail = true;
   }
 
-  /** The next read fails, as Android reads sometimes do with a generic GATT error (133). */
-  failNextRead(): void {
-    this.readWillFail = true;
+  /** The next read of the battery level fails, as Android reads sometimes do with a generic GATT error (133). */
+  failNextBatteryRead(): void {
+    this.batteryReadWillFail = true;
   }
 
   /** Transfers stall before they send the record `seq`, until `resumeTransfer`. */
@@ -267,6 +318,12 @@ export class FakeDevice {
     return this.ring.writeSeq - this.ring.readSeq;
   }
 
+  /** The records the Device overwrote because its ring was full, which the phone never got. */
+  get droppedRecords(): number {
+    this.flushIfIdle();
+    return this.dropped;
+  }
+
   /** The reads the phone asked for, in order. */
   get reads(): readonly { start: number; count: number }[] {
     return this.readsReceived;
@@ -275,20 +332,35 @@ export class FakeDevice {
   /** A GATT read. Unknown characteristics fail, as they do on the real Device. */
   read(service: string, characteristic: string): Uint8Array {
     this.requireConnection();
-    if (this.readWillFail) {
-      this.readWillFail = false;
-      throw new Error('GATT error 133');
-    }
     if (service === BATTERY_SERVICE && characteristic === BATTERY_LEVEL) {
+      if (this.batteryReadWillFail) {
+        this.batteryReadWillFail = false;
+        throw new Error('GATT error 133');
+      }
       return Uint8Array.of(this.batteryLevel);
+    }
+    if (this.timeService && service === TIME_SERVICE && characteristic === TIME_READ) {
+      const time = new DataView(new ArrayBuffer(4));
+      time.setUint32(0, Math.floor((this.clockTime(this.now()) ?? 0) / 1000), true);
+      return new Uint8Array(time.buffer);
     }
     throw new Error(`The Device has no readable characteristic ${characteristic} in service ${service}`);
   }
 
-  /** A GATT write with response. Only the storage service's control characteristic takes writes. */
+  /** A GATT write with response, which the storage service's control characteristic and the time sync service take. */
   write(service: string, characteristic: string, value: Uint8Array): void {
     this.requireConnection();
-    if (service !== STORAGE_SERVICE || characteristic !== STORAGE_CONTROL) {
+    if (this.timeService && service === TIME_SERVICE && characteristic === TIME_WRITE) {
+      if (value.length !== 4) throw new Error('GATT error 13: invalid attribute value length');
+      // The record written a second after the last frame took the clock's time then.
+      this.flushIfIdle();
+      const time = new DataView(value.buffer, value.byteOffset, value.byteLength).getUint32(0, true);
+      this.clockWrites.push(time);
+      this.clock = { time: time * 1000, at: this.now() };
+      this.keptTime = time;
+      return;
+    }
+    if (!this.storageService || service !== STORAGE_SERVICE || characteristic !== STORAGE_CONTROL) {
       throw new Error(`The Device has no writable characteristic ${characteristic} in service ${service}`);
     }
     this.flushIfIdle();
@@ -313,7 +385,7 @@ export class FakeDevice {
     const notifies =
       (service === BATTERY_SERVICE && characteristic === BATTERY_LEVEL) ||
       (service === OMI_AUDIO_SERVICE && characteristic === AUDIO_DATA) ||
-      (service === STORAGE_SERVICE && characteristic === STORAGE_CONTROL);
+      (this.storageService && service === STORAGE_SERVICE && characteristic === STORAGE_CONTROL);
     if (!notifies) {
       throw new Error(`The Device cannot notify characteristic ${characteristic} in service ${service}`);
     }
@@ -348,15 +420,25 @@ export class FakeDevice {
 
   /**
    * Writes the record being filled, stamped with the time of the Device's clock in seconds; while the clock is not
-   * set, with the seconds since the Device started, flagged so (omi_record_timestamp in custody.h).
+   * set, with the seconds since the Device started, flagged so (omi_record_timestamp in custody.h). Once the ring is
+   * full, the record overwrites the oldest, which the phone never gets (commit_ring_state's callers in sd_card.c).
    */
   private writeRecord(at: number): void {
     const record = new Uint8Array(RECORD_BYTES);
-    const time = this.clockSet ? Math.floor(at / 1000) : SINCE_START + Math.floor((at - this.startedAt) / 1000);
+    const clockTime = this.clockTime(at);
+    const seconds = clockTime === null ? null : Math.floor(clockTime / 1000);
+    const time =
+      seconds !== null && seconds >= MIN_CLOCK_TIME ? seconds : SINCE_START + Math.floor((at - this.startedAt) / 1000);
     new DataView(record.buffer).setUint32(0, time);
     record.set(this.packed.bytes.subarray(0, this.packed.length), 4);
-    this.ring.records.set(this.ring.writeSeq, record);
-    this.ring.writeSeq += 1;
+    const { ring } = this;
+    ring.records.set(ring.writeSeq, record);
+    ring.writeSeq += 1;
+    if (ring.writeSeq - ring.readSeq > this.capacity) {
+      ring.records.delete(ring.readSeq);
+      ring.readSeq += 1;
+      this.dropped += 1;
+    }
     this.packed = { bytes: new Uint8Array(RECORD_FRAMES_BYTES), length: 0, lastFrameAt: 0 };
   }
 
@@ -371,8 +453,8 @@ export class FakeDevice {
     info.setUint8(0, NOTICE.info);
     info.setBigUint64(1, BigInt(this.ring.readSeq));
     info.setBigUint64(9, BigInt(this.ring.writeSeq));
-    info.setUint32(17, RING_CAPACITY);
-    info.setBigUint64(21, 0n);
+    info.setUint32(17, this.capacity);
+    info.setBigUint64(21, BigInt(this.dropped));
     info.setUint16(29, RECORD_BYTES);
     if (this.custody) {
       info.setUint8(31, CAPABILITIES);
@@ -467,6 +549,7 @@ export class FakeDevice {
     this.ring.readSeq = 0;
     this.ring.writeSeq = 0;
     this.ring.id = nextRingId();
+    this.dropped = 0;
     this.acknowledge(STATUS.ok);
   }
 

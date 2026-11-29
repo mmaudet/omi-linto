@@ -1,9 +1,10 @@
 import { createAudioFeed } from './audio-feed';
 import type { CallDetection } from './call-detection';
 import { createConversations, type Conversations } from './conversations';
+import { datesOf, type DeviceClock, type RecordDate, type Stamp } from './device-clock';
 import type { EnginePorts } from './engine';
 import { reasonOf } from './errors';
-import { readStorageRecords, type StorageRecord } from './omi';
+import { FRAME_MS, readStorageRecords, type StorageRecord } from './omi';
 import type { OpusDecoder } from './opus';
 import type { Conversation } from './state';
 import { createStore } from './store';
@@ -21,23 +22,26 @@ export interface RetrievedWindow {
   readonly records: number;
   /** When the Retrieval that received it started, in milliseconds since the Unix epoch. */
   readonly retrievedAt: number;
+  /** The Device's clock as the phone found it and set it at that Retrieval's connection. */
+  readonly clock: DeviceClock;
 }
 
 // A type rather than an interface, so that it fits the database port's row type.
-type WindowRow = { ring: string; start_seq: number; records: number; retrieved_at: number };
+type WindowRow = {
+  ring: string;
+  start_seq: number;
+  records: number;
+  retrieved_at: number;
+  clock_behind: number | null;
+  clock_set_from: number | null;
+  clock_previous_set: number | null;
+};
 
-/** A time in whole seconds lies somewhere in its second: its middle errs least. */
-const HALF_SECOND_MS = 500;
-
-/** The newest record whose time the Device counted since it started, and when the Retrieval that received it began. */
-interface NewestSinceStart {
-  readonly writtenAt: number;
-  readonly retrievedAt: number;
-}
-
-/** A record of the Offline recordings, with about when its last frame ended, in milliseconds since the Unix epoch. */
-export interface DatedRecord {
-  readonly end: number;
+/**
+ * A record of the Offline recordings, with about when its last frame ended, in milliseconds since the Unix epoch, and
+ * whether that is an estimate: the Device's clock was not set, or wrong in a way the phone could not correct.
+ */
+export interface DatedRecord extends RecordDate {
   readonly frames: readonly Uint8Array[];
 }
 
@@ -45,7 +49,8 @@ export interface DatedRecord {
  * The Offline recordings that Retrieval received: kept until the Retrieval has caught up, then handed to the Audio
  * timeline in the order the Device recorded them (docs/adr/0005-one-audio-timeline.md). Those the timeline has passed
  * already, as when a Retrieval settled without them, are cut into Conversations apart, at the times the Device recorded
- * them, as Capture does with the audio it receives, and at the phone calls' starts and ends.
+ * them, as Capture does with the audio it receives, and at the phone calls' starts and ends. Each window keeps the
+ * Device's clock as its Retrieval found it, which dates its records (device-clock.ts).
  */
 export function createRetrievedAudio(
   ports: EnginePorts,
@@ -58,13 +63,15 @@ export function createRetrievedAudio(
 
   async function windowsKept(): Promise<RetrievedWindow[]> {
     const rows = await database.all<WindowRow>(
-      'SELECT ring, start_seq, records, retrieved_at FROM retrieved_windows ORDER BY retrieved_at, start_seq',
+      `SELECT ring, start_seq, records, retrieved_at, clock_behind, clock_set_from, clock_previous_set
+       FROM retrieved_windows ORDER BY retrieved_at, start_seq`,
     );
     return rows.map((row) => ({
       ring: row.ring,
       start: row.start_seq,
       records: row.records,
       retrievedAt: row.retrieved_at,
+      clock: { behindMs: row.clock_behind, setFrom: row.clock_set_from, previousSetAt: row.clock_previous_set },
     }));
   }
 
@@ -77,22 +84,34 @@ export function createRetrievedAudio(
   }
 
   /**
-   * The Device counts time since it started while its clock is not set, until the app sets it. The newest record it
-   * stamped so is dated as written when the phone came back for it, which the Device's silences make late.
+   * Hands the records of `windows` to `take` in order, each with about when its last frame ended: the Device wrote it
+   * then. The dates take every record's time first, a window at a time.
    */
-  async function newestSinceStart(windows: readonly RetrievedWindow[]): Promise<NewestSinceStart | null> {
-    for (const window of [...windows].reverse()) {
-      for (const record of (await recordsOf(window)).reverse()) {
-        if (record.sinceStart) return { writtenAt: record.writtenAt, retrievedAt: window.retrievedAt };
+  async function eachDated(
+    windows: readonly RetrievedWindow[],
+    take: (record: DatedRecord) => Promise<void>,
+  ): Promise<void> {
+    const stamps: Stamp[] = [];
+    for (const window of windows) {
+      (await recordsOf(window)).forEach((record, index) => {
+        stamps.push({
+          clock: window.clock,
+          retrievedAt: window.retrievedAt,
+          seq: window.start + index,
+          writtenAt: record.writtenAt,
+          sinceStart: record.sinceStart,
+          durationMs: record.frames.length * FRAME_MS,
+        });
+      });
+    }
+    const dates = datesOf(stamps);
+    let index = 0;
+    for (const window of windows) {
+      for (const record of await recordsOf(window)) {
+        const date = dates[index++];
+        if (date) await take({ ...date, frames: record.frames });
       }
     }
-    return null;
-  }
-
-  /** About when the record's last frame ended, in milliseconds since the Unix epoch: the Device wrote it then. */
-  function endOf(record: StorageRecord, newest: NewestSinceStart | null): number {
-    if (!record.sinceStart || !newest) return record.writtenAt + HALF_SECOND_MS;
-    return newest.retrievedAt - (newest.writtenAt - record.writtenAt);
   }
 
   /**
@@ -107,7 +126,6 @@ export function createRetrievedAudio(
     const cutter = createConversations({ ...ports, clock: time, timers: time }, cutOut, silenceDuration);
     const feed = createAudioFeed(cutter, voiceActivity);
     const decoder = openDecoder();
-    const newest = await newestSinceStart(windows);
     const boundaries = await callDetection.boundaries();
 
     /** Splits the audio at the calls' starts and ends up to `upTo`, as Capture does when the phone tells them. */
@@ -122,31 +140,29 @@ export function createRetrievedAudio(
     }
 
     let failures = 0;
-    for (const window of windows) {
-      for (const record of await recordsOf(window)) {
-        if (endOf(record, newest) > until) continue;
-        const frames: { opus: Uint8Array; samples: Float32Array }[] = [];
-        for (const opus of record.frames) {
-          try {
-            frames.push({ opus, samples: await decoder.decode(opus) });
-          } catch (error) {
-            // Frames that fail could fill the log: the first failure says why, the end of the cut how many there were.
-            failures += 1;
-            if (failures === 1) {
-              logger.write({ level: 'warn', event: 'retrieval.decodeFailed', details: { reason: reasonOf(error) } });
-            }
+    await eachDated(windows, async (record) => {
+      if (record.end > until) return;
+      const frames: { opus: Uint8Array; samples: Float32Array }[] = [];
+      for (const opus of record.frames) {
+        try {
+          frames.push({ opus, samples: await decoder.decode(opus) });
+        } catch (error) {
+          // Frames that fail could fill the log: the first failure says why, the end of the cut how many there were.
+          failures += 1;
+          if (failures === 1) {
+            logger.write({ level: 'warn', event: 'retrieval.decodeFailed', details: { reason: reasonOf(error) } });
           }
         }
-        const samples = frames.reduce((count, frame) => count + frame.samples.length, 0);
-        if (samples === 0) continue;
-        feed.keepTime(endOf(record, newest), samples);
-        for (const frame of frames) {
-          await splitAtCallsUntil(feed.endAfter(0));
-          time.advanceTo(feed.endAfter(frame.samples.length));
-          await feed.take(frame.opus, frame.samples);
-        }
       }
-    }
+      const samples = frames.reduce((count, frame) => count + frame.samples.length, 0);
+      if (samples === 0) return;
+      feed.keepTime(record.end, samples);
+      for (const frame of frames) {
+        await splitAtCallsUntil(feed.endAfter(0));
+        time.advanceTo(feed.endAfter(frame.samples.length));
+        await feed.take(frame.opus, frame.samples, record.approximate);
+      }
+    });
     // The audio ends: speech cut off ends there. A call that goes on is Capture's from there on, and the last
     // Conversation closes once its silence has lasted.
     await cutter.audioEnded();
@@ -169,10 +185,7 @@ export function createRetrievedAudio(
      */
     async eachRecord(take: (record: DatedRecord) => Promise<void>): Promise<RetrievedWindow[]> {
       const windows = await windowsKept();
-      const newest = await newestSinceStart(windows);
-      for (const window of windows) {
-        for (const record of await recordsOf(window)) await take({ end: endOf(record, newest), frames: record.frames });
-      }
+      await eachDated(windows, take);
       return windows;
     },
 
@@ -200,8 +213,19 @@ export function createRetrievedAudio(
     /** Keeps a window of records on the phone's storage, before the Device is told it may free them. */
     async keep(window: RetrievedWindow, bytes: Uint8Array): Promise<void> {
       await database.run(
-        'INSERT OR REPLACE INTO retrieved_windows (ring, start_seq, records, retrieved_at, bytes) VALUES (?, ?, ?, ?, ?)',
-        [window.ring, window.start, window.records, window.retrievedAt, bytes],
+        `INSERT OR REPLACE INTO retrieved_windows
+           (ring, start_seq, records, retrieved_at, clock_behind, clock_set_from, clock_previous_set, bytes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          window.ring,
+          window.start,
+          window.records,
+          window.retrievedAt,
+          window.clock.behindMs,
+          window.clock.setFrom,
+          window.clock.previousSetAt,
+          bytes,
+        ],
       );
     },
   };

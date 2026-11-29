@@ -4,17 +4,18 @@ import {
   canFindDevice,
   type DeviceState,
   type EngineCommands,
+  type LostAudio,
   type NotificationAccess,
   type RetrievalState,
 } from '@/engine';
 import { Body, Button, Card, Heading, Problem, Screen } from '@/ui/components';
 import { useEngine, useEngineState } from '@/ui/engine';
-import { useStrings, type Strings } from '@/ui/strings';
+import { roundedLoss, useDateTimeFormatter, useStrings, type Strings } from '@/ui/strings';
 
 type DeviceStrings = Strings['device'];
 
 export default function DeviceScreen() {
-  const { device, retrieval, notificationAccess } = useEngineState();
+  const { device, retrieval, lostAudio, notificationAccess } = useEngineState();
   const { commands } = useEngine();
   const strings = useStrings().device;
   return (
@@ -22,6 +23,7 @@ export default function DeviceScreen() {
       <Content
         device={device}
         retrieval={retrieval}
+        lostAudio={lostAudio}
         notificationAccess={notificationAccess}
         commands={commands}
         strings={strings}
@@ -38,10 +40,11 @@ interface Props {
 
 interface ContentProps extends Props {
   readonly retrieval: RetrievalState;
+  readonly lostAudio: LostAudio | null;
   readonly notificationAccess: NotificationAccess;
 }
 
-function Content({ device, retrieval, notificationAccess, commands, strings }: ContentProps) {
+function Content({ device, retrieval, lostAudio, notificationAccess, commands, strings }: ContentProps) {
   switch (device.bluetoothAccess) {
     case 'unknown':
       return <Body muted>{strings.checking}</Body>;
@@ -67,6 +70,7 @@ function Content({ device, retrieval, notificationAccess, commands, strings }: C
           {device.paired && (
             <>
               <PairedDevice device={device} retrieval={retrieval} strings={strings} />
+              {lostAudio && <LostAudioCard lostAudio={lostAudio} strings={strings} />}
               <NotificationAccessCard access={notificationAccess} commands={commands} strings={strings} />
             </>
           )}
@@ -123,6 +127,18 @@ function RetrievalProgress({
     case 'caughtUp':
       return <Body announceChanges>{strings.caughtUp}</Body>;
   }
+}
+
+/** The last loss of audio the phone learnt of: how much the Device overwrote, unsent, because its storage was full. */
+function LostAudioCard({ lostAudio, strings }: { lostAudio: LostAudio; strings: DeviceStrings }) {
+  const formatDateTime = useDateTimeFormatter();
+  const { duration } = useStrings();
+  return (
+    <Card>
+      <Heading>{strings.lostAudio(duration.long(roundedLoss(lostAudio.durationMs)))}</Heading>
+      <Body muted>{strings.lostAudioExplanation(formatDateTime(lostAudio.learntAt))}</Body>
+    </Card>
+  );
 }
 
 /** Asks for notifications once the user has a Device: the persistent notification shows whether it captures. */

@@ -146,7 +146,8 @@ describe('One Audio timeline', () => {
   });
 
   it('puts what Capture receives while a Device whose clock is not set is not ready after what it kept', async () => {
-    const { engine, device, timers, play, catchUp } = await pairedEngine({ clockSet: false });
+    // A Device whose clock the phone cannot set: it dates what it keeps by its time since it started.
+    const { engine, device, timers, play, catchUp } = await pairedEngine({ clockSet: false, timeService: false });
     const heardAt = timers.now();
     await play(device, firstPart);
     device.goOutOfRange();
@@ -165,7 +166,7 @@ describe('One Audio timeline', () => {
     await catchUp();
 
     const { conversations } = engine.getState();
-    expect(conversations).toEqual([wholeSpeech(heardAt)]);
+    expect(conversations).toEqual([{ ...wholeSpeech(heardAt), approximateDate: true }]);
     expect(placesOf(conversations[0], firstPartKept, secondPart, thirdPartKept)).toSatisfy(inOrder);
   });
 

@@ -93,8 +93,11 @@ export function createAudioTimeline(
       await conversations.audioEnded();
     }
 
-    /** Hands over frames from `from` that end together at `end`: a record's, or a frame held. */
-    async function handOver(from: Source, end: number, opus: readonly Uint8Array[]) {
+    /**
+     * Hands over frames from `from` that end together at `end`: a record's, or a frame held. `approximate` says that
+     * `end` is an estimate.
+     */
+    async function handOver(from: Source, end: number, opus: readonly Uint8Array[], approximate = false) {
       const frames: { opus: Uint8Array; samples: Float32Array }[] = [];
       for (const one of opus) {
         try {
@@ -123,7 +126,7 @@ export function createAudioTimeline(
       for (const frame of frames) {
         await splitAtCallsUntil(feed.endAfter(0));
         time.advanceTo(feed.endAfter(frame.samples.length));
-        await feed.take(frame.opus, frame.samples);
+        await feed.take(frame.opus, frame.samples, approximate);
       }
     }
 
@@ -149,7 +152,7 @@ export function createAudioTimeline(
               await handOverHeld(frame);
             }
             records += 1;
-            await handOver('retrieved', record.end, record.frames);
+            await handOver('retrieved', record.end, record.frames, record.approximate);
           });
     // Then those of this connection: the Device recorded what its Retrieval brought before they came.
     for (;;) {

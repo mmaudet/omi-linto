@@ -12,6 +12,33 @@ export const AUDIO_DATA = '19b10001-e8f2-537e-4f6c-d104768a1214';
 export const BATTERY_SERVICE = '0000180f-0000-1000-8000-00805f9b34fb';
 export const BATTERY_LEVEL = '00002a19-0000-1000-8000-00805f9b34fb';
 
+/**
+ * The time sync service (omi/firmware/omi/src/transport.c at the same commit): the phone writes the time to set the
+ * Device's clock, and reads the Device's time, both in seconds since the Unix epoch on 4 bytes, little-endian. The
+ * Device reads 0 while its clock is not set. It keeps the time written, and sets its clock to it again each time it
+ * starts (rtc.c): a Device that restarts runs behind by the time since the phone last set its clock.
+ */
+export const TIME_SERVICE = '19b10030-e8f2-537e-4f6c-d104768a1214';
+export const TIME_WRITE = '19b10031-e8f2-537e-4f6c-d104768a1214';
+export const TIME_READ = '19b10032-e8f2-537e-4f6c-d104768a1214';
+
+/** The time to write to set the Device's clock to `now`, in milliseconds since the Unix epoch. */
+export function clockTimeValue(now: number): Uint8Array {
+  const value = new DataView(new ArrayBuffer(4));
+  value.setUint32(0, Math.floor(now / 1000), true);
+  return new Uint8Array(value.buffer);
+}
+
+/**
+ * The Device's time, in milliseconds since the Unix epoch, in the middle of the second it reads; null while its clock
+ * is not set, or if the value is not a time.
+ */
+export function decodeClockTime(value: Uint8Array): number | null {
+  if (value.length !== 4) return null;
+  const seconds = new DataView(value.buffer, value.byteOffset, 4).getUint32(0, true);
+  return seconds === 0 ? null : seconds * 1000 + 500;
+}
+
 /** The Device link hands over UUIDs in lower case, the form of these constants. */
 export function isDevice(advertisement: Advertisement): boolean {
   return advertisement.serviceUuids.includes(OMI_SERVICE);
@@ -75,6 +102,13 @@ export const STORAGE_CONTROL = '30295781-4301-eabd-2904-2849adfeae43';
 
 /** A record: when the Device wrote it (4 bytes), then 440 bytes of frames, each after its length (1 byte). */
 export const RECORD_BYTES = 444;
+/** Each frame holds 20 ms of audio: 320 samples at 16 kHz (CODEC_PACKAGE_SAMPLES in the firmware's config.h). */
+export const FRAME_MS = 20;
+/**
+ * About how much audio a record holds: its 439 bytes of frames, at 32 kb/s (CODEC_OPUS_BITRATE in config.h), take
+ * some five frames of 80 bytes, each after its length.
+ */
+export const RECORD_AUDIO_MS = 100;
 const RECORD_HEADER_BYTES = 4;
 /**
  * No frame takes the last byte of a record's frames: the Device's packing leaves it free. A frame that would not fit
@@ -97,6 +131,11 @@ export interface StorageInfo {
   readonly writeSeq: number;
   /** The size of a record, in bytes: this app reads records of RECORD_BYTES only. */
   readonly recordBytes: number;
+  /**
+   * The records the Device overwrote, unsent, because its storage was full: since the ring began, or since its storage
+   * was last erased.
+   */
+  readonly droppedRecords: number;
   /**
    * The ring's identifier, in hexadecimal: erasing the ring starts another one. Null from a Device whose firmware
    * frees records as it sends them, which names no ring.
@@ -199,6 +238,7 @@ function readInfo(value: Uint8Array, view: DataView): StorageInfo {
   return {
     readSeq: getUint64(view, 1),
     writeSeq: getUint64(view, 9),
+    droppedRecords: getUint64(view, 21),
     recordBytes: view.getUint16(29),
     ringId: custody ? hex(value.subarray(33, 41)) : null,
   };

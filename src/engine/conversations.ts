@@ -11,6 +11,8 @@ interface ConversationInProgress {
   readonly startedAt: number;
   /** Whether it is a Call, which the call's end closes rather than a silence. */
   readonly call: boolean;
+  /** Whether some of its audio has an estimated time. */
+  approximateDate: boolean;
   /** Where its latest speech ended, or null while its first speech goes on. */
   lastSpeechEnd: number | null;
   /** Cancels the close that waits for the silence to last; null while someone speaks. */
@@ -27,6 +29,7 @@ type ConversationRow = {
   state: string;
   audio: string | null;
   call: number;
+  approximate_date: number;
 };
 
 /** The state a row holds, which this version of the app must know. */
@@ -63,6 +66,8 @@ export function createConversations(
   let previousEnd = 0;
   /** When the phone call going on started, or null while there is none: what opens during a call is a Call. */
   let callStart: number | null = null;
+  /** Whether the time of the frame heard last is an estimate: speech found in it opens a Conversation so dated. */
+  let heardApproximate = false;
   /** Runs each change after the previous one has finished, since changes wait on the database. */
   const serially = createQueue();
 
@@ -95,9 +100,10 @@ export function createConversations(
     // after it began.
     const startedAt = Math.max(callStart ?? speechStart, previousEnd);
     const call = callStart !== null;
+    const approximateDate = heardApproximate;
     const [row] = await database.all<{ id: number }>(
-      'INSERT INTO conversations (started_at, state, call) VALUES (?, ?, ?) RETURNING id',
-      [startedAt, 'inProgress' satisfies ConversationState, call ? 1 : 0],
+      'INSERT INTO conversations (started_at, state, call, approximate_date) VALUES (?, ?, ?, ?) RETURNING id',
+      [startedAt, 'inProgress' satisfies ConversationState, call ? 1 : 0, approximateDate ? 1 : 0],
     );
     if (!row) throw new Error('The database did not return the new Conversation');
     audio.open(row.id, startedAt);
@@ -108,12 +114,14 @@ export function createConversations(
       state: 'inProgress',
       audioUri: null,
       call,
+      approximateDate,
     };
     store.update((conversations) => [conversation, ...conversations]);
     current = {
       id: row.id,
       startedAt,
       call,
+      approximateDate,
       lastSpeechEnd: null,
       cancelClose: null,
       stopCounting: countDuration(row.id, startedAt),
@@ -206,7 +214,8 @@ export function createConversations(
           await saveClosed(row.id, endedAt, audioFile);
         }
         const rows = await database.all<ConversationRow>(
-          'SELECT id, started_at, ended_at, state, audio, call FROM conversations ORDER BY started_at DESC, id DESC',
+          `SELECT id, started_at, ended_at, state, audio, call, approximate_date FROM conversations
+           ORDER BY started_at DESC, id DESC`,
         );
         previousEnd = rows.reduce((end, row) => Math.max(end, row.ended_at ?? row.started_at), 0);
         store.update(() =>
@@ -217,6 +226,7 @@ export function createConversations(
             state: stateOf(row),
             audioUri: uriOf(row.audio),
             call: row.call === 1,
+            approximateDate: row.approximate_date === 1,
           })),
         );
       }),
@@ -243,11 +253,16 @@ export function createConversations(
         if (current) await endSpeech(current, at);
       }),
 
-    /** This frame of the audio came. */
-    heard: (frame: AudioFrame) =>
-      serially(() => {
+    /** This frame of the audio came; `approximate` says that its time is an estimate, and so the Conversation's. */
+    heard: (frame: AudioFrame, approximate = false) =>
+      serially(async () => {
         heardUntil = frame.end;
+        heardApproximate = approximate;
         audio.heard(frame);
+        if (!approximate || !current || current.approximateDate) return;
+        current.approximateDate = true;
+        await database.run('UPDATE conversations SET approximate_date = 1 WHERE id = ?', [current.id]);
+        update(current.id, { approximateDate: true });
       }),
 
     /**

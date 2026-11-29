@@ -19,6 +19,11 @@ function formatDuration(ms: number, unitName: (value: number, unit: TimeUnit) =>
   return kept.map(([value, unit]) => `${value} ${unitName(value, unit)}`).join(' ');
 }
 
+/** About how much audio the Device lost, as the user reads it: to the nearest second, and a second at least. */
+export function roundedLoss(ms: number): number {
+  return Math.max(1000, Math.round(ms / 1000) * 1000);
+}
+
 /** A position in audio as players show it, such as "1:05" or "1:02:05". */
 function formatClock(ms: number): string {
   const total = Math.floor(ms / 1000);
@@ -50,6 +55,7 @@ const en = {
     durationAndStateLabel: (length: string, state: string) => `${length}, ${state}`,
     call: (details: string) => `Call · ${details}`,
     callLabel: (details: string) => `Call, ${details}`,
+    approximate: (dateTime: string) => `${dateTime} (approximate time)`,
     close: 'Close',
     closeLabel: 'Close the Conversation in progress',
     openLabel: (startedAt: string, durationAndState: string) => `${startedAt}, ${durationAndState}`,
@@ -62,6 +68,8 @@ const en = {
     noAudio: 'This Conversation has no audio.',
     callExplanation:
       'A Call holds only what the Device heard during the phone call, usually your side of it, since no app can record the call itself.',
+    approximateExplanation:
+      'Its times are estimates: the Device recorded some of its audio while its clock was not set, or wrong in a way the phone could not correct.',
     transcript: 'Transcript',
     transcriptPending: 'Its Transcript will appear here once LinTO has transcribed it.',
     transcriptNeedsToken: 'Enter your LinTO token in Settings to have it transcribed.',
@@ -115,9 +123,12 @@ const en = {
     caughtUp: 'All Offline recordings retrieved',
     notReady: 'The Device is not ready to send its Offline recordings',
     notReadyHint: 'If this lasts more than a minute, switch the Device off and on again.',
+    lostAudio: (duration: string) => `About ${duration} of audio lost`,
+    lostAudioExplanation: (dateTime: string) =>
+      `Found on ${dateTime}. The Device’s memory was full, so it overwrote audio the phone had not received yet. Bring the Device back near the phone more often to keep it all.`,
     notificationsTitle: 'Notifications',
     notificationsExplanation:
-      'A persistent notification shows whether the app is capturing, even while it is closed, and another one tells you when the Device battery runs low. Android will now ask you to allow notifications.',
+      'A persistent notification shows whether the app is capturing, even while it is closed, and others tell you when the Device battery runs low or when the Device lost audio. Android will now ask you to allow notifications.',
     notificationsBlocked: 'Notifications are blocked. Allow them for this app in the phone settings.',
     problem: {
       scanFailed: 'The search could not start. Try again in a moment.',
@@ -138,6 +149,10 @@ const en = {
     batteryLow: (percent: number) => ({
       title: 'Device battery low',
       text: `${percent}% left. Charge the Device to keep capturing.`,
+    }),
+    audioLost: (duration: string) => ({
+      title: 'Audio lost',
+      text: `The Device’s memory was full, so it overwrote about ${duration} of audio the phone had not received yet.`,
     }),
   },
   settings: {
@@ -198,6 +213,7 @@ const fr: Strings = {
     durationAndStateLabel: (length: string, state: string) => `${length}, ${state}`,
     call: (details: string) => `Appel · ${details}`,
     callLabel: (details: string) => `Appel, ${details}`,
+    approximate: (dateTime: string) => `${dateTime} (heure approximative)`,
     close: 'Terminer',
     closeLabel: 'Terminer la conversation en cours',
     openLabel: (startedAt: string, durationAndState: string) => `${startedAt}, ${durationAndState}`,
@@ -210,6 +226,8 @@ const fr: Strings = {
     noAudio: 'Cette conversation n’a pas d’audio.',
     callExplanation:
       'Un appel ne contient que ce que l’appareil a entendu pendant l’appel téléphonique, en général votre côté de l’échange, car aucune application ne peut enregistrer l’appel lui-même.',
+    approximateExplanation:
+      'Ses heures sont estimées : l’appareil a enregistré une partie de son audio alors que son horloge n’était pas réglée, ou fausse sans que le téléphone puisse la corriger.',
     transcript: 'Transcription',
     transcriptPending: 'Sa transcription apparaîtra ici une fois que LinTO l’aura transcrite.',
     transcriptNeedsToken: 'Saisissez votre jeton LinTO dans les paramètres pour la faire transcrire.',
@@ -266,9 +284,12 @@ const fr: Strings = {
     caughtUp: 'Tous les enregistrements hors connexion sont récupérés',
     notReady: 'L’appareil n’est pas prêt à envoyer ses enregistrements hors connexion',
     notReadyHint: 'Si cela dure plus d’une minute, éteignez l’appareil puis rallumez-le.',
+    lostAudio: (duration: string) => `Environ ${duration} d’audio perdu`,
+    lostAudioExplanation: (dateTime: string) =>
+      `Constaté le ${dateTime}. La mémoire de l’appareil était pleine, il a donc écrasé de l’audio que le téléphone n’avait pas encore reçu. Rapprochez plus souvent l’appareil du téléphone pour tout garder.`,
     notificationsTitle: 'Notifications',
     notificationsExplanation:
-      'L’application indique dans une notification permanente si la capture est en cours, même quand elle est fermée, et vous prévient quand la batterie de l’appareil est faible. Android va vous demander d’autoriser les notifications.',
+      'L’application indique dans une notification permanente si la capture est en cours, même quand elle est fermée, et vous prévient quand la batterie de l’appareil est faible ou quand l’appareil a perdu de l’audio. Android va vous demander d’autoriser les notifications.',
     notificationsBlocked:
       'Les notifications sont bloquées. Autorisez-les pour cette application dans les paramètres du téléphone.',
     problem: {
@@ -289,6 +310,10 @@ const fr: Strings = {
     batteryLow: (percent: number) => ({
       title: 'Batterie de l’appareil faible',
       text: `Il reste ${percent} %. Rechargez l’appareil pour continuer la capture.`,
+    }),
+    audioLost: (duration: string) => ({
+      title: 'Audio perdu',
+      text: `La mémoire de l’appareil était pleine, il a donc écrasé environ ${duration} d’audio que le téléphone n’avait pas encore reçu.`,
     }),
   },
   settings: {

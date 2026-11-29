@@ -87,6 +87,17 @@ const MIGRATIONS: readonly (readonly string[])[] = [
       PRIMARY KEY (conversation_id, position)
     )`,
   ],
+  [
+    // Whether a Conversation's times are estimates: some of its audio is from Offline recordings that the Device dated
+    // by a clock that was not set, or wrong in a way the phone could not correct.
+    'ALTER TABLE conversations ADD COLUMN approximate_date INTEGER NOT NULL DEFAULT 0',
+    // How far the Device's clock ran behind the phone's at the connection of the Retrieval that kept the window, in
+    // milliseconds, null if the phone could not read it or it was not set; the first record the Device wrote once the
+    // phone had set it, null if the phone could not; and when the phone had set it last before, null if never.
+    'ALTER TABLE retrieved_windows ADD COLUMN clock_behind INTEGER',
+    'ALTER TABLE retrieved_windows ADD COLUMN clock_set_from INTEGER',
+    'ALTER TABLE retrieved_windows ADD COLUMN clock_previous_set INTEGER',
+  ],
 ];
 
 /** Brings the database to the current schema, each migration in a transaction of its own. */

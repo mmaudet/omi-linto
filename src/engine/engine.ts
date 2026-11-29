@@ -17,6 +17,7 @@ import { createHeldAudio } from './held-audio';
 import type { Http } from './http';
 import type { TokenCheck } from './linto';
 import type { Logger } from './logger';
+import { createLostAudio } from './lost-audio';
 import type { Notifications } from './notifications';
 import { shareDecoder, type OpusDecoder } from './opus';
 import { createRetrieval } from './retrieval';
@@ -97,6 +98,7 @@ export function createEngine(ports: EnginePorts): Engine {
   const store = createStore<EngineState>({
     device: initialDeviceState,
     retrieval: null,
+    lostAudio: null,
     notificationAccess: 'unknown',
     callAccess: 'unknown',
     conversations: [],
@@ -128,7 +130,12 @@ export function createEngine(ports: EnginePorts): Engine {
     retrievedAudio,
     callDetection,
   });
-  const retrieval = createRetrieval(ports, slice(store, 'retrieval'), retrievedAudio, audioTimeline.retrievalSettled);
+  const lostAudio = createLostAudio(ports, slice(store, 'lostAudio'));
+  const retrieval = createRetrieval(ports, slice(store, 'retrieval'), {
+    retrievedAudio,
+    lostAudio,
+    settled: audioTimeline.retrievalSettled,
+  });
   const device = createDeviceController(ports, slice(store, 'device'), (connection) => {
     const stopCapture = capture.start(connection, audioTimeline.connected());
     const stopRetrieval = retrieval.start(connection);
@@ -172,6 +179,7 @@ export function createEngine(ports: EnginePorts): Engine {
       await settings.load();
       await conversations.load();
       await audioTimeline.load();
+      await lostAudio.load();
       // Capture goes on without call detection, should it fail to start.
       await followCalls().catch((error: unknown) => {
         ports.logger.write({ level: 'error', event: 'call.startFailed', details: { reason: reasonOf(error) } });
