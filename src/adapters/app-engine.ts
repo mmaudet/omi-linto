@@ -12,10 +12,10 @@ import { expoConnectivity } from './expo-connectivity';
 import { createExpoFiles } from './expo-files';
 import { expoSecureStorage } from './expo-secure-storage';
 import { createExpoSqliteDatabase } from './expo-sqlite-database';
-import { createFetchHttp } from './fetch-http';
 import { createFileLogger } from './file-logger';
 import { systemClock } from './system-clock';
 import { createWakefulTimers } from './wakeful-timers';
+import { createXhrHttp } from './xhr-http';
 
 let engine: Engine | null = null;
 
@@ -41,7 +41,7 @@ export function appEngine(): Engine {
       callEvents: androidCallEvents,
       secureStorage: expoSecureStorage,
       connectivity: expoConnectivity,
-      http: createFetchHttp(files),
+      http: createXhrHttp(files),
     });
     created.start().catch((error: unknown) => {
       logger.write({ level: 'error', event: 'engine.startFailed', details: { reason: reasonOf(error) } });
