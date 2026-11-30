@@ -1,15 +1,40 @@
-import type { ReactNode } from 'react';
-import { Switch as NativeSwitch, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useRef, useState, type ReactNode } from 'react';
+import {
+  KeyboardAvoidingView,
+  Switch as NativeSwitch,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type ViewInstance,
+} from 'react-native';
 
 import { usePalette } from './theme';
 
-/** A screen: one scrolling column, kept to a readable width on foldables and tablets. */
+/**
+ * A screen: one scrolling column, kept to a readable width on foldables and tablets. It ends above the keyboard, which
+ * Android draws over the app (edge to edge), so that the field being typed in can scroll into view.
+ */
 export function Screen({ children }: { children: ReactNode }) {
   const palette = usePalette();
+  const area = useRef<ViewInstance>(null);
+  // KeyboardAvoidingView places the keyboard by its top in the window, but itself in its parent, which starts below the
+  // status bar and the header: it needs where that parent starts in the window.
+  const [top, setTop] = useState(0);
   return (
-    <ScrollView style={{ backgroundColor: palette.background }} contentContainerStyle={styles.screen}>
-      <View style={styles.column}>{children}</View>
-    </ScrollView>
+    <View ref={area} style={styles.fill} onLayout={() => area.current?.measureInWindow((_x, y) => setTop(y))}>
+      <KeyboardAvoidingView
+        behavior="padding"
+        keyboardVerticalOffset={top}
+        style={[styles.fill, { backgroundColor: palette.background }]}
+      >
+        <ScrollView style={{ backgroundColor: palette.background }} contentContainerStyle={styles.screen}>
+          <View style={styles.column}>{children}</View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -190,6 +215,9 @@ export function SecretField({ label, value, onChange }: SecretFieldProps) {
 }
 
 const styles = StyleSheet.create({
+  fill: {
+    flex: 1,
+  },
   screen: {
     flexGrow: 1,
     alignItems: 'center',
