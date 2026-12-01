@@ -108,6 +108,21 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
   }
 
   /**
+   * The Device sends this audio while the engine is too busy to process it: the notifications reach the phone as its
+   * clock moves on in step, and the engine gets to them only once the Device has sent it all.
+   */
+  async function playLate(device: FakeDevice, frames: OpusFrames): Promise<void> {
+    for (let start = 0; start < frames.length; start += FRAMES_PER_STEP) {
+      const step = frames.slice(start, start + FRAMES_PER_STEP);
+      for (const frame of step) device.hear(frame);
+      // The notifications arrive, but the speech detection they wait for, which runs outside JavaScript, does not.
+      await Promise.resolve();
+      timers.advance(step.length * FRAME_MS);
+    }
+    await catchUp();
+  }
+
+  /**
    * The user force-stops the app and opens it again: Android ends the app's connections without telling it, and a
    * new engine starts on the same phone, with the same database and files, where the clock stood.
    */
@@ -141,6 +156,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
     secureStorage,
     connectivity,
     play,
+    playLate,
     catchUp,
     restart,
   };
@@ -159,6 +175,7 @@ export interface TestEngine {
   readonly secureStorage: FakeSecureStorage;
   readonly connectivity: FakeConnectivity;
   play(device: FakeDevice, frames: OpusFrames): Promise<void>;
+  playLate(device: FakeDevice, frames: OpusFrames): Promise<void>;
   catchUp(): Promise<void>;
   restart(): Promise<TestEngine>;
 }

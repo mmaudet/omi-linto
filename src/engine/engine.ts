@@ -118,7 +118,7 @@ export function createEngine(ports: EnginePorts): Engine {
   );
   const heldAudio = createHeldAudio(ports);
   const openDecoder = shareDecoder(ports.opusDecoder);
-  const capture = createCapture(ports, openDecoder, conversations, time, heldAudio);
+  const capture = createCapture(ports, openDecoder, conversations, time, heldAudio, silenceDuration);
   const callDetection = createCallDetection(ports, async (boundary) => audioTimeline.callBoundary(boundary));
   const retrievedAudio = createRetrievedAudio(ports, openDecoder, conversations, silenceDuration, callDetection);
   const audioTimeline = createAudioTimeline(ports, {

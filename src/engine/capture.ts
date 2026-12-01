@@ -18,11 +18,40 @@ export function createCapture(
   { voiceActivity, clock, logger }: EnginePorts,
   openDecoder: () => OpusDecoder,
   conversations: Conversations,
-  time: Pick<TimelineTime, 'holding'>,
+  time: Pick<TimelineTime, 'holding' | 'waitForCapture' | 'captureCaughtUp'>,
   heldAudio: Pick<HeldAudio, 'add'>,
+  silenceDuration: () => number,
 ) {
   /** The feed of the connection Capture receives the audio of, if any. */
   let activeFeed: AudioFeed | null = null;
+  /** The notifications that came, from any connection, that Capture has yet to take or is taking. */
+  let pending = 0;
+  /** The most that Capture has run behind the Device's audio since it fell behind by more than the silence duration. */
+  let mostBehind: number | null = null;
+
+  /**
+   * Capture took the notification that came at `arrivedAt`. While more of the audio waits, the Conversations go by the
+   * audio taken, which the clock is ahead of, so that a silence lasts as long as it did in the audio; then by the clock
+   * again. The log says when Capture falls behind the Device's audio by more than the silence duration, and when it has
+   * caught up.
+   */
+  function took(arrivedAt: number) {
+    const behind = clock.now() - arrivedAt;
+    if (mostBehind === null && behind > silenceDuration()) {
+      mostBehind = behind;
+      logger.write({ level: 'warn', event: 'capture.behind', details: { behindMs: Math.round(behind) } });
+    }
+    if (mostBehind !== null) mostBehind = Math.max(mostBehind, behind);
+    if (pending > 0) {
+      time.waitForCapture(arrivedAt);
+      return;
+    }
+    time.captureCaughtUp();
+    if (mostBehind !== null) {
+      logger.write({ level: 'info', event: 'capture.caughtUp', details: { mostBehindMs: Math.round(mostBehind) } });
+      mostBehind = null;
+    }
+  }
 
   return {
     /**
@@ -67,9 +96,21 @@ export function createCapture(
         }
       }
 
+      async function takeInTurn(notification: Uint8Array, arrivedAt: number) {
+        try {
+          await take(notification, arrivedAt);
+        } finally {
+          pending -= 1;
+          took(arrivedAt);
+        }
+      }
+
       const unsubscribe = link.subscribe(OMI_SERVICE, AUDIO_DATA, (notification) => {
         const arrivedAt = clock.now();
-        enqueue(() => take(notification, arrivedAt)).catch(countFailure);
+        pending += 1;
+        // The Conversations wait for this audio: their time stands where it came until Capture has taken it.
+        if (pending === 1) time.waitForCapture(arrivedAt);
+        enqueue(() => takeInTurn(notification, arrivedAt)).catch(countFailure);
       });
       return () => {
         unsubscribe();

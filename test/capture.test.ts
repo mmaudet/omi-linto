@@ -129,6 +129,69 @@ describe('Capture', () => {
     expect(engine.getState().conversations).toEqual([expect.objectContaining({ state: 'inProgress' })]);
   });
 
+  it('closes the Conversation once, 120 seconds after its last speech in the audio, though the engine gets to the audio late', async () => {
+    const { engine, bluetooth, timers, playLate } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    const captureStart = timers.now();
+
+    // The engine gets to the speech once the phone's clock is past its end by more than the silence duration.
+    await playLate(device, [...speech, ...silence(121_000)]);
+
+    expect(engine.getState().conversations).toEqual([closedSpeechConversation(captureStart)]);
+  });
+
+  it('keeps one Conversation when the speech resumes before the silence duration has elapsed, though the engine gets to the audio late', async () => {
+    const { engine, bluetooth, playLate } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+
+    // The engine gets to the first speech once the phone's clock is past its end by more than the silence duration.
+    await playLate(device, [...speech, ...silence(100_000), ...speech, ...silence(30_000)]);
+
+    expect(engine.getState().conversations).toEqual([expect.objectContaining({ state: 'inProgress' })]);
+  });
+
+  it('keeps one Conversation when the speech resumes before the silence duration has elapsed, though the engine falls behind during the silence', async () => {
+    const { engine, bluetooth, play, playLate } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+
+    await play(device, speech);
+    // The engine gets to the speech that resumes once the phone's clock is past the silence duration after the first.
+    await playLate(device, [...silence(110_000), ...speech, ...silence(5_000)]);
+
+    expect(engine.getState().conversations).toEqual([expect.objectContaining({ state: 'inProgress' })]);
+  });
+
+  it("says in the log when it runs behind the Device's audio by more than the silence duration, and when it has caught up", async () => {
+    const { engine, bluetooth, logs, playLate } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    await engine.commands.setSilenceDuration(30_000);
+    const audio = [...speech, ...silence(40_000)];
+
+    // The engine gets to the first frame once the Device has sent all the audio: it runs behind by as long as it lasts.
+    await playLate(device, audio);
+
+    expect(logs.entries.filter((entry) => ['capture.behind', 'capture.caughtUp'].includes(entry.event))).toEqual([
+      { level: 'warn', event: 'capture.behind', details: { behindMs: around(durationOf(audio)) } },
+      { level: 'info', event: 'capture.caughtUp', details: { mostBehindMs: around(durationOf(audio)) } },
+    ]);
+  });
+
+  it("says nothing of it in the log while it runs behind the Device's audio by less than the silence duration", async () => {
+    const { engine, bluetooth, logs, playLate } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+
+    // 108.96 s behind at most, with the 120 s silence duration.
+    await playLate(device, [...speech, ...silence(100_000)]);
+
+    expect(logs.events()).not.toContain('capture.behind');
+    expect(logs.events()).not.toContain('capture.caughtUp');
+  });
+
   it('closes the Conversation in progress at once when the user closes it', async () => {
     const { engine, bluetooth, timers, play } = await createTestEngine();
     const device = bluetooth.addDevice();
