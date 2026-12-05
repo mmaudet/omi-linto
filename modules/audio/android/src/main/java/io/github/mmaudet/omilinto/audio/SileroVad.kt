@@ -13,7 +13,13 @@ import java.nio.FloatBuffer
  */
 internal class SileroVad(model: ByteArray) : AutoCloseable {
   private val environment = OrtEnvironment.getEnvironment()
-  private val session = environment.createSession(model, OrtSession.SessionOptions())
+  // One thread, as in the tests: the model is tiny, and with the defaults ONNX Runtime's thread pool kept about two
+  // cores busy while the Device sent audio (#46).
+  private val session = OrtSession.SessionOptions().use { options ->
+    options.setIntraOpNumThreads(1)
+    options.setInterOpNumThreads(1)
+    environment.createSession(model, options)
+  }
   private val sampleRate = OnnxTensor.createTensor(environment, 16_000L)
 
   /**
