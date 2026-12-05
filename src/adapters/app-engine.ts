@@ -5,7 +5,7 @@ import { createEngine, reasonOf, type Engine } from '@/engine';
 
 import { androidCallEvents } from './android-call-events';
 import { androidNotifications } from './android-notifications';
-import { mediaCodecOpusDecoder, onnxVoiceActivity } from './audio-module';
+import { libopusDecoder, onnxVoiceActivity } from './audio-module';
 import { createBlePlxDeviceLink } from './ble-plx-device-link';
 import { captureService } from './capture-service';
 import { expoConnectivity } from './expo-connectivity';
@@ -38,7 +38,7 @@ export function appEngine(): Engine {
       logger,
       database: createExpoSqliteDatabase(),
       files,
-      opusDecoder: mediaCodecOpusDecoder,
+      opusDecoder: libopusDecoder,
       voiceActivity: onnxVoiceActivity,
       notifications: androidNotifications,
       background: captureService,

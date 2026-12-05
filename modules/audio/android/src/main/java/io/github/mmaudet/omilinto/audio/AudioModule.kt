@@ -1,11 +1,12 @@
 package io.github.mmaudet.omilinto.audio
 
+import android.os.Trace
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 /**
- * The phone's audio for the engine: the Device's Opus frames decoded by MediaCodec, and speech found by Silero VAD
+ * The phone's audio for the engine: the Device's Opus frames decoded by libopus, and speech found by Silero VAD
  * through ONNX Runtime. Samples cross to JavaScript as the bytes of 32-bit floats, in the phone's byte order.
  */
 class AudioModule : Module() {
@@ -15,7 +16,8 @@ class AudioModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("OmiLintoAudio")
 
-    AsyncFunction("decodeOpus") { frame: ByteArray -> decode(frame) }
+    // Synchronous, on the JavaScript thread: no trip to the modules' shared thread and back for each frame (#49).
+    Function("decodeOpus") { frame: ByteArray -> decode(frame) }
 
     AsyncFunction("predictVoiceActivity") { input: ByteArray, state: ByteArray -> predict(input, state) }
 
@@ -25,13 +27,17 @@ class AudioModule : Module() {
   @Synchronized
   private fun decode(frame: ByteArray): ByteArray {
     val current = decoder ?: OpusDecoder().also { decoder = it }
+    // A section per frame, which a system trace counts and times (Perfetto, with the app in atrace_apps).
+    Trace.beginSection("decodeOpus")
     try {
       return current.decode(frame)
     } catch (error: Exception) {
-      // A codec that failed may stay in error: the next frame gets a new one.
+      // The next frame starts from a new decoder.
       current.close()
       decoder = null
       throw error
+    } finally {
+      Trace.endSection()
     }
   }
 

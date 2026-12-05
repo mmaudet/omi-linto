@@ -11,11 +11,31 @@ android {
   defaultConfig {
     versionCode 1
     versionName '0.1.0'
+    externalNativeBuild {
+      cmake {
+        // Only the architectures the app is built for (arm64-v8a in CI).
+        abiFilters(*reactNativeArchitectures())
+        // 16 KB memory pages, which Android 15 asks of apps' native code and NDK 27 leaves out by default.
+        arguments '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+      }
+    }
+  }
+  externalNativeBuild {
+    cmake {
+      // libopus, built from xiph's release, and the native side of OpusDecoder.kt.
+      path 'CMakeLists.txt'
+    }
   }
   sourceSets {
     // The Silero VAD model: the very file the tests run on Node.
     main.assets.srcDir '../models'
   }
+}
+
+/** The architectures React Native builds the app for, as expo-sqlite reads them. */
+def reactNativeArchitectures() {
+  def value = project.getProperties().get('reactNativeArchitectures')
+  return value ? value.split(',') : ['armeabi-v7a', 'x86', 'x86_64', 'arm64-v8a']
 }
 
 dependencies {

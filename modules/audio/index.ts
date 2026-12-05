@@ -2,15 +2,18 @@ import { requireNativeModule } from 'expo';
 
 /** The native side takes and returns the bytes of 32-bit floats, in the phone's byte order. */
 interface OmiLintoAudio {
-  decodeOpus(frame: Uint8Array): Promise<Uint8Array>;
+  decodeOpus(frame: Uint8Array): Uint8Array;
   predictVoiceActivity(input: Uint8Array, state: Uint8Array): Promise<Uint8Array>;
 }
 
 const native = requireNativeModule<OmiLintoAudio>('OmiLintoAudio');
 
-/** One of the Device's Opus frames, decoded by MediaCodec to samples between -1 and 1 at 16 kHz. */
-export async function decodeOpus(frame: Uint8Array): Promise<Float32Array> {
-  return floats(await native.decodeOpus(frame));
+/**
+ * One of the Device's Opus frames, decoded by libopus to samples at 16 kHz, full scale at ±1. Synchronous, on the
+ * JavaScript thread; throws on a frame libopus cannot decode, and the next frame starts from a new decoder.
+ */
+export function decodeOpus(frame: Uint8Array): Float32Array {
+  return floats(native.decodeOpus(frame));
 }
 
 /** One step of Silero VAD: the probability that `input` holds speech, and the model's next state. */
