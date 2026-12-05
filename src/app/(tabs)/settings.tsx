@@ -14,7 +14,9 @@ import { useEngine, useEngineState } from '@/ui/engine';
 import { useStrings, type Strings } from '@/ui/strings';
 
 export default function SettingsScreen() {
-  const { settings, callAccess, transcription } = useEngineState();
+  const settings = useEngineState((state) => state.settings);
+  const callAccess = useEngineState((state) => state.callAccess);
+  const transcription = useEngineState((state) => state.transcription);
   const { commands } = useEngine();
   const strings = useStrings();
   const version = Constants.expoConfig?.version ?? '';

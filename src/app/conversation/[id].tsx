@@ -12,10 +12,11 @@ import { Transcript } from '@/ui/transcript';
  */
 export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { conversations } = useEngineState();
+  const conversation = useEngineState((state) =>
+    state.conversations.find((candidate) => String(candidate.id) === id),
+  );
   const strings = useStrings();
   const formatDateTime = useDateTimeFormatter();
-  const conversation = conversations.find((candidate) => String(candidate.id) === id);
   if (!conversation) {
     return (
       <Screen>

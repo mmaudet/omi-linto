@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import type { EngineState } from '../src/engine';
 import { SPEECH_END_MS, SPEECH_START_MS, durationOf, excerpt, silence, speech } from './fakes/audio';
 import { around, closedConversation, createTestEngine, scanAndPair } from './harness';
 
@@ -33,6 +34,23 @@ describe('Capture', () => {
     expect(engine.getState().conversations).toEqual([
       expect.objectContaining({ durationMs: 18_000, state: 'inProgress' }),
     ]);
+  });
+
+  it('keeps the other Conversations and the rest of the state as they were while the Conversation in progress lasts, so that the screens render again only what changed', async () => {
+    const { engine, bluetooth, play } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    await play(device, [...speech, ...silence(125_000), ...speech]);
+    const before = engine.getState();
+
+    await play(device, silence(5_000));
+
+    const after = engine.getState();
+    expect(after.conversations[0]?.durationMs).toBeGreaterThan(before.conversations[0]?.durationMs ?? Infinity);
+    expect(after.conversations[1]).toBe(before.conversations[1]);
+    for (const part of Object.keys(before) as (keyof EngineState)[]) {
+      if (part !== 'conversations') expect(after[part], part).toBe(before[part]);
+    }
   });
 
   it('goes on counting the silence of the Conversation in progress while the Device sends no audio', async () => {

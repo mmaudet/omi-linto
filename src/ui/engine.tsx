@@ -14,8 +14,12 @@ export function useEngine(): Engine {
   return engine;
 }
 
-/** The engine's state, re-rendering the screen whenever it changes. */
-export function useEngineState(): EngineState {
+/**
+ * The part of the engine's state that `select` picks, re-rendering the screen only when that part changes: the engine
+ * keeps as they were the parts it does not change. `select` returns a part as the state holds it, not a new object, or
+ * the screen renders again at every change of the state.
+ */
+export function useEngineState<T>(select: (state: EngineState) => T): T {
   const engine = useEngine();
-  return useSyncExternalStore(engine.subscribe, engine.getState);
+  return useSyncExternalStore(engine.subscribe, () => select(engine.getState()));
 }

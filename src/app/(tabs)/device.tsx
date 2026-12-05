@@ -15,7 +15,10 @@ import { roundedLoss, useDateTimeFormatter, useStrings, type Strings } from '@/u
 type DeviceStrings = Strings['device'];
 
 export default function DeviceScreen() {
-  const { device, retrieval, lostAudio, notificationAccess } = useEngineState();
+  const device = useEngineState((state) => state.device);
+  const retrieval = useEngineState((state) => state.retrieval);
+  const lostAudio = useEngineState((state) => state.lostAudio);
+  const notificationAccess = useEngineState((state) => state.notificationAccess);
   const { commands } = useEngine();
   const strings = useStrings().device;
   return (

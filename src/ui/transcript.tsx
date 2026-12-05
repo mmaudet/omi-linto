@@ -13,7 +13,7 @@ import { useStrings, type Strings } from './strings';
  */
 export function Transcript({ conversation }: { conversation: Conversation }) {
   const engine = useEngine();
-  const { transcription } = useEngineState();
+  const transcription = useEngineState((state) => state.transcription);
   const strings = useStrings();
   const [segments, setSegments] = useState<readonly Segment[] | null>(null);
   const [unreadable, setUnreadable] = useState(false);
