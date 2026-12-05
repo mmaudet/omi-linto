@@ -96,6 +96,34 @@ describe('One Audio timeline', () => {
     expect(placesOf(conversations[0], firstPartKept, secondPart, thirdPartKept)).toSatisfy(inOrder);
   });
 
+  it('keeps the phone awake while it catches up with what the Device kept, until it has', async () => {
+    const { device, timers, keepAwake, play, catchUp } = await pairedEngine();
+    device.goOutOfRange();
+    await catchUp();
+    await play(device, [...speech, ...silence(SILENCE_DURATION_MS + 5_000)]);
+    timers.advance(RECORD_WRITTEN_MS);
+
+    device.comeBackInRange();
+    await catchUp();
+
+    // Asleep, the phone would catch up only as the Device's notifications wake it, as the Device sends more audio.
+    expect(keepAwake.spans).toContainEqual(expect.arrayContaining(['conversation.started', 'timeline.caughtUp']));
+    expect(keepAwake.awake).toBe(false);
+  });
+
+  it('lets the phone sleep while the Device is away, with nothing to catch up with yet', async () => {
+    const { device, timers, keepAwake, play, catchUp } = await pairedEngine();
+    await play(device, firstPart);
+    device.goOutOfRange();
+    await catchUp();
+
+    await play(device, secondPart);
+    timers.advance(60_000);
+    await catchUp();
+
+    expect(keepAwake.awake).toBe(false);
+  });
+
   it('holds what Capture receives after a reconnection until the Retrieval of the gap completes, then puts it after', async () => {
     const { engine, device, timers, play, catchUp } = await pairedEngine();
     const heardAt = timers.now();

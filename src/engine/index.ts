@@ -35,6 +35,7 @@ export type {
 export type { Clock } from './clock';
 export type { Database, SqlRow, SqlValue } from './database';
 export type { Files } from './files';
+export type { KeepAwake } from './keep-awake';
 export type { LogDetails, LogEntry, Logger, LogLevel } from './logger';
 export type { Notice, Notifications } from './notifications';
 export type { OpusDecoder } from './opus';

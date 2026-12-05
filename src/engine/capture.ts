@@ -12,10 +12,11 @@ import type { TimelineTime } from './timeline-time';
 /**
  * Capture: receives the connected Device's audio, decodes it with a decoder of its own for each connection, and hands
  * it to the Conversations, dated by the phone's clock as it comes. While the Audio timeline holds, until the audio from
- * before has come back, it holds the frames instead, for the timeline to catch up with.
+ * before has come back, it holds the frames instead, for the timeline to catch up with. The phone stays awake while
+ * audio waits for Capture.
  */
 export function createCapture(
-  { voiceActivity, clock, logger }: EnginePorts,
+  { voiceActivity, clock, logger, keepAwake }: EnginePorts,
   openDecoder: () => OpusDecoder,
   conversations: Conversations,
   time: Pick<TimelineTime, 'holding' | 'waitForCapture' | 'captureCaughtUp'>,
@@ -108,9 +109,14 @@ export function createCapture(
       const unsubscribe = link.subscribe(OMI_SERVICE, AUDIO_DATA, (notification) => {
         const arrivedAt = clock.now();
         pending += 1;
-        // The Conversations wait for this audio: their time stands where it came until Capture has taken it.
+        // Asleep, the phone would take this audio only as the Device's next notifications wake it, and fall behind.
+        const releaseAwake = keepAwake.acquire();
+        enqueue(() => takeInTurn(notification, arrivedAt))
+          .catch(countFailure)
+          .finally(releaseAwake);
+        // The Conversations wait for this audio: their time stands where it came until Capture has taken it. The queue
+        // takes it no sooner than once this returns.
         if (pending === 1) time.waitForCapture(arrivedAt);
-        enqueue(() => takeInTurn(notification, arrivedAt)).catch(countFailure);
       });
       return () => {
         unsubscribe();

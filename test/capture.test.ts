@@ -192,6 +192,43 @@ describe('Capture', () => {
     expect(logs.events()).not.toContain('capture.caughtUp');
   });
 
+  it("keeps the phone awake while the Device's audio waits for it, until it has taken it all", async () => {
+    const { engine, bluetooth, keepAwake, playLate } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    await engine.commands.setSilenceDuration(30_000);
+
+    // Asleep, the phone would take the audio only as the Device's next notifications wake it, and fall further behind.
+    await playLate(device, [...speech, ...silence(40_000)]);
+
+    expect(keepAwake.spans).toContainEqual(expect.arrayContaining(['capture.behind', 'capture.caughtUp']));
+    expect(keepAwake.awake).toBe(false);
+  });
+
+  it("keeps the phone awake while the Device's audio waits for it, though less than the silence duration behind", async () => {
+    const { engine, bluetooth, keepAwake, playLate } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+
+    // 18.96 s behind at most, with the 120 s silence duration: the log says nothing of it.
+    await playLate(device, [...speech, ...silence(10_000)]);
+
+    expect(keepAwake.spans).toContainEqual(expect.arrayContaining(['conversation.started']));
+    expect(keepAwake.awake).toBe(false);
+  });
+
+  it('lets the phone sleep through a silence in which the Device sends no audio', async () => {
+    const { engine, bluetooth, timers, keepAwake, play, catchUp } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    await play(device, [...speech, ...silence(10_000)]);
+
+    timers.advance(30_000);
+    await catchUp();
+
+    expect(keepAwake.awake).toBe(false);
+  });
+
   it('closes the Conversation in progress at once when the user closes it', async () => {
     const { engine, bluetooth, timers, play } = await createTestEngine();
     const device = bluetooth.addDevice();

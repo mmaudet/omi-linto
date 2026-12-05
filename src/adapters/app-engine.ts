@@ -14,6 +14,7 @@ import { expoSecureStorage } from './expo-secure-storage';
 import { createExpoSqliteDatabase } from './expo-sqlite-database';
 import { createFileLogger } from './file-logger';
 import { systemClock } from './system-clock';
+import { createTimerKeepAwake } from './timer-keep-awake';
 import { createWakefulTimers } from './wakeful-timers';
 import { createXhrHttp } from './xhr-http';
 
@@ -27,9 +28,12 @@ export function appEngine(): Engine {
   if (!engine) {
     const logger = createFileLogger();
     const files = createExpoFiles();
+    // One set of native timers for the engine and the keep-awake: each set numbers its timers from 1.
+    const timers = createWakefulTimers();
     const created = createEngine({
       deviceLink: createBlePlxDeviceLink(new BleManager()),
-      timers: createWakefulTimers(),
+      timers,
+      keepAwake: createTimerKeepAwake(timers),
       clock: systemClock,
       logger,
       database: createExpoSqliteDatabase(),

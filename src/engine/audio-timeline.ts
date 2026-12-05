@@ -20,10 +20,11 @@ type Source = 'retrieved' | number;
  * Retrieval settles, the timeline holds: the Conversation in progress stays open, and Capture's frames wait, as do the
  * phone calls' starts and ends, in the database. Then the timeline catches up with the Offline recordings and the
  * frames held, in the order of their times, and goes on with Capture. Offline recordings from before where the timeline
- * held, which a Retrieval that settled without them left on the Device, are cut into Conversations apart.
+ * held, which a Retrieval that settled without them left on the Device, are cut into Conversations apart. The phone
+ * stays awake while the timeline catches up.
  */
 export function createAudioTimeline(
-  { voiceActivity, clock, logger }: EnginePorts,
+  { voiceActivity, clock, logger, keepAwake }: EnginePorts,
   {
     time,
     heldAudio,
@@ -215,6 +216,8 @@ export function createAudioTimeline(
       const connection = currentConnection;
       if (connection === null) return Promise.resolve();
       return enqueue(async () => {
+        // Asleep, the phone would catch up only as the Device's notifications wake it, as the Device sends more audio.
+        const releaseAwake = keepAwake.acquire();
         try {
           await catchUp(retrievedAt, connection);
         } catch (error) {
@@ -222,6 +225,8 @@ export function createAudioTimeline(
           logger.write({ level: 'error', event: 'timeline.catchUpFailed', details: { reason: reasonOf(error) } });
           // The Conversations go on with Capture rather than hold for good.
           if (currentConnection === connection) time.goOn();
+        } finally {
+          releaseAwake();
         }
       });
     },

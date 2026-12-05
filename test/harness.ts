@@ -12,6 +12,7 @@ import { FakeBackgroundRuntime } from './fakes/fake-background-runtime';
 import { FakeBluetooth } from './fakes/fake-bluetooth';
 import { FakeConnectivity } from './fakes/fake-connectivity';
 import type { FakeDevice } from './fakes/fake-device';
+import { FakeKeepAwake } from './fakes/fake-keep-awake';
 import type { FakeLinTo } from './fakes/fake-linto';
 import { FakeNotifications } from './fakes/fake-notifications';
 import type { FakeAccess } from './fakes/fake-permission';
@@ -59,6 +60,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
   const bluetooth = options.bluetooth ?? new FakeBluetooth({ access: options.bluetoothAccess ?? 'granted' });
   bluetooth.useClock(timers);
   const logs = new MemoryLogger();
+  const keepAwake = new FakeKeepAwake(logs);
   const work = new PendingWork();
   const database = options.database ?? new NodeSqliteDatabase();
   const files = options.files ?? new NodeFiles();
@@ -72,6 +74,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
   const engine = createEngine({
     deviceLink: bluetooth,
     timers,
+    keepAwake,
     clock: timers,
     logger: logs,
     database,
@@ -147,6 +150,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
     engine,
     bluetooth,
     timers,
+    keepAwake,
     logs,
     database,
     files,
@@ -166,6 +170,7 @@ export interface TestEngine {
   readonly engine: Engine;
   readonly bluetooth: FakeBluetooth;
   readonly timers: ManualTimers;
+  readonly keepAwake: FakeKeepAwake;
   readonly logs: MemoryLogger;
   readonly notifications: FakeNotifications;
   readonly background: FakeBackgroundRuntime;

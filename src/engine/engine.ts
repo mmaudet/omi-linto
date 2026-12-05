@@ -15,6 +15,7 @@ import { reasonOf } from './errors';
 import type { Files } from './files';
 import { createHeldAudio } from './held-audio';
 import type { Http } from './http';
+import type { KeepAwake } from './keep-awake';
 import type { TokenCheck } from './linto';
 import type { Logger } from './logger';
 import { createLostAudio } from './lost-audio';
@@ -34,6 +35,7 @@ import type { VoiceActivity } from './voice-activity';
 export interface EnginePorts {
   readonly deviceLink: DeviceLink;
   readonly timers: Timers;
+  readonly keepAwake: KeepAwake;
   readonly clock: Clock;
   readonly logger: Logger;
   readonly database: Database;
