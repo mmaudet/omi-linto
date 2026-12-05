@@ -10,6 +10,10 @@ import expo.modules.kotlin.modules.ModuleDefinition
  * through ONNX Runtime. Samples cross to JavaScript as the bytes of 32-bit floats, in the phone's byte order.
  */
 class AudioModule : Module() {
+  // A lock each, which keeps a release from freeing the native object in the middle of a call: decoding runs on the
+  // JavaScript thread and speech detection on the modules' thread, and neither waits for the other (#49).
+  private val decoding = Any()
+  private val detecting = Any()
   private var decoder: OpusDecoder? = null
   private var vad: SileroVad? = null
 
@@ -24,13 +28,12 @@ class AudioModule : Module() {
     OnDestroy { release() }
   }
 
-  @Synchronized
-  private fun decode(frame: ByteArray): ByteArray {
+  private fun decode(frame: ByteArray): ByteArray = synchronized(decoding) {
     val current = decoder ?: OpusDecoder().also { decoder = it }
     // A section per frame, which a system trace counts and times (Perfetto, with the app in atrace_apps).
     Trace.beginSection("decodeOpus")
     try {
-      return current.decode(frame)
+      current.decode(frame)
     } catch (error: Exception) {
       // The next frame starts from a new decoder.
       current.close()
@@ -41,10 +44,9 @@ class AudioModule : Module() {
     }
   }
 
-  @Synchronized
-  private fun predict(input: ByteArray, state: ByteArray): ByteArray {
+  private fun predict(input: ByteArray, state: ByteArray): ByteArray = synchronized(detecting) {
     val model = vad ?: SileroVad(readModel()).also { vad = it }
-    return model.predict(input, state)
+    model.predict(input, state)
   }
 
   private fun readModel(): ByteArray {
@@ -52,11 +54,14 @@ class AudioModule : Module() {
     return context.assets.open(SileroVad.MODEL_ASSET).use { it.readBytes() }
   }
 
-  @Synchronized
   private fun release() {
-    decoder?.close()
-    decoder = null
-    vad?.close()
-    vad = null
+    synchronized(decoding) {
+      decoder?.close()
+      decoder = null
+    }
+    synchronized(detecting) {
+      vad?.close()
+      vad = null
+    }
   }
 }

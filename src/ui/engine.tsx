@@ -38,13 +38,13 @@ function subscribeWhileShown(engine: Engine, listener: () => void): () => void {
     if (AppState.currentState === 'active') listener();
     else missed = true;
   });
-  const appState = AppState.addEventListener('change', (state) => {
+  const subscription = AppState.addEventListener('change', (state) => {
     if (state !== 'active' || !missed) return;
     missed = false;
     listener();
   });
   return () => {
     stopEngine();
-    appState.remove();
+    subscription.remove();
   };
 }

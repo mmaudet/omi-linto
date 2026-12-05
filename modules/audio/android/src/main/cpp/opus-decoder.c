@@ -5,8 +5,10 @@
 
 #include <opus.h>
 
-// The longest frame Opus allows, 120 ms, at the 16 kHz the decoder works at.
-#define MAX_SAMPLES 1920
+// The Device's audio: Opus, mono, recorded at 16 kHz.
+#define SAMPLE_RATE 16000
+// The longest frame Opus allows, 120 ms, at that rate.
+#define MAX_SAMPLES (SAMPLE_RATE * 120 / 1000)
 
 static void throw_opus_error(JNIEnv *env, const char *what, int error) {
   char message[128];
@@ -16,9 +18,9 @@ static void throw_opus_error(JNIEnv *env, const char *what, int error) {
 }
 
 JNIEXPORT jlong JNICALL
-Java_io_github_mmaudet_omilinto_audio_OpusDecoder_opusDecoderCreate(JNIEnv *env, jobject self, jint rate) {
+Java_io_github_mmaudet_omilinto_audio_OpusDecoder_opusDecoderCreate(JNIEnv *env, jobject self) {
   int error;
-  OpusDecoder *decoder = opus_decoder_create(rate, 1, &error);
+  OpusDecoder *decoder = opus_decoder_create(SAMPLE_RATE, 1, &error);
   if (error != OPUS_OK) {
     throw_opus_error(env, "create a decoder", error);
     return 0;

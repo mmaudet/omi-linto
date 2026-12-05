@@ -14,7 +14,8 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(opus)
 # The debug app's native code is built without optimization, yet every frame of the Device's audio goes through libopus.
-target_compile_options(opus PRIVATE -O2)
+# Release builds keep the optimization they come with.
+target_compile_options(opus PRIVATE $<$<CONFIG:Debug>:-O2>)
 
 # What OpusDecoder.kt calls.
 add_library(omilinto-opus SHARED src/main/cpp/opus-decoder.c)
