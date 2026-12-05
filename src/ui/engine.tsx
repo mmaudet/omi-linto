@@ -16,8 +16,9 @@ export function useEngine(): Engine {
 
 /**
  * The part of the engine's state that `select` picks, re-rendering the screen only when that part changes: the engine
- * keeps as they were the parts it does not change. `select` returns a part as the state holds it, not a new object, or
- * the screen renders again at every change of the state.
+ * keeps as they were the parts it does not change. `select` returns a part as the state holds it, never a new object:
+ * React compares what it returns with what it returned last, and a new object each time would render the screen again
+ * without end.
  */
 export function useEngineState<T>(select: (state: EngineState) => T): T {
   const engine = useEngine();
