@@ -136,6 +136,38 @@ describe('Pause', () => {
     ]);
   });
 
+  it('counts a Pause made while the phone catches up with the audio held as silence from its start', async () => {
+    const { engine, bluetooth, timers, decoder, play, catchUp } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    await engine.commands.setSilenceDuration(SILENCE_DURATION_MS);
+    device.goOutOfRange();
+    await catchUp();
+    await play(device, silence(2_000));
+    timers.advance(RECORD_WRITTEN_MS);
+    // The Retrieval of the gap takes long: the phone holds what the Device sends meanwhile.
+    device.stallTransferAt(0);
+    device.comeBackInRange();
+    await catchUp();
+    const heardAt = timers.now();
+    await play(device, excerpt(speech, 0, 1_800));
+
+    // The Retrieval completes, and the phone starts catching up with what it holds, which takes long too.
+    decoder.stallDecoding();
+    device.resumeTransfer();
+    await catchUp();
+    await engine.commands.pause();
+    await play(device, silence(SILENCE_DURATION_MS + 5_000));
+    await engine.commands.resume();
+    await play(device, silence(5_000));
+    decoder.resumeDecoding();
+    await catchUp();
+
+    expect(engine.getState().conversations).toEqual([
+      closedConversation(heardAt + SPEECH_START_MS, 1_800 - SPEECH_START_MS),
+    ]);
+  });
+
   it('keeps one Conversation through a Pause shorter than the silence duration, and dates the audio after it as it comes', async () => {
     const { engine, bluetooth, timers, play } = await createTestEngine();
     const device = bluetooth.addDevice();

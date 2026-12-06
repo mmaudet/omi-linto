@@ -20,6 +20,7 @@ import { FakeSecureStorage } from './fakes/fake-secure-storage';
 import { FakeTelephony } from './fakes/fake-telephony';
 import { ManualTimers } from './fakes/manual-timers';
 import { MemoryLogger } from './fakes/memory-logger';
+import { StallableDecoder } from './fakes/stallable-decoder';
 
 export interface TestEngineOptions {
   /** Where the app stands with the phone's Bluetooth permissions when it starts; granted by default. */
@@ -71,6 +72,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
   telephony.useClock(timers);
   const secureStorage = options.secureStorage ?? new FakeSecureStorage();
   const connectivity = options.connectivity ?? new FakeConnectivity();
+  const decoder = new StallableDecoder(await createWasmOpusDecoder());
   const engine = createEngine({
     deviceLink: bluetooth,
     timers,
@@ -79,7 +81,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
     logger: logs,
     database,
     files,
-    opusDecoder: await createWasmOpusDecoder(),
+    opusDecoder: decoder,
     voiceActivity: await createOnnxVoiceActivity(work),
     notifications,
     background,
@@ -159,6 +161,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
     telephony,
     secureStorage,
     connectivity,
+    decoder,
     play,
     playLate,
     catchUp,
@@ -179,6 +182,8 @@ export interface TestEngine {
   readonly files: NodeFiles;
   readonly secureStorage: FakeSecureStorage;
   readonly connectivity: FakeConnectivity;
+  /** The phone's Opus decoding, which a test can stall. */
+  readonly decoder: StallableDecoder;
   play(device: FakeDevice, frames: OpusFrames): Promise<void>;
   playLate(device: FakeDevice, frames: OpusFrames): Promise<void>;
   catchUp(): Promise<void>;

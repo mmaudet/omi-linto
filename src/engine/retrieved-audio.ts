@@ -146,7 +146,7 @@ export function createRetrievedAudio(
     const dates = datesOf(stamps);
     const spans = spansOf(stamps, dates);
     // Only a Pause during which the Device was away may have left audio in its Offline recordings.
-    const pausesAway = (await pause.periods()).filter((period) => period.away);
+    const pausesAway = pause.periods().filter((period) => period.away);
     let index = 0;
     for (const window of windows) {
       for (const record of await recordsOf(window)) {
@@ -172,7 +172,6 @@ export function createRetrievedAudio(
     const feed = createAudioFeed(cutter, voiceActivity);
     const decoder = openDecoder();
     const boundaries = await callDetection.boundaries();
-    const pauses = await pause.periods();
 
     /** Splits the audio at the calls' starts and ends up to `upTo`, as Capture does when the phone tells them. */
     async function splitAtCallsUntil(upTo: number) {
@@ -203,7 +202,7 @@ export function createRetrievedAudio(
       const samples = frames.reduce((count, frame) => count + frame.samples.length, 0);
       if (samples === 0) return;
       // The audio stopped where a Pause began: speech cut off ends there, and the audio after starts over.
-      if (feed.dated && pauseBetween(pauses, feed.endAfter(0), record.end - (samples * 1000) / SAMPLE_RATE)) {
+      if (feed.dated && pauseBetween(pause.periods(), feed.endAfter(0), record.end - (samples * 1000) / SAMPLE_RATE)) {
         feed.stop();
         await cutter.audioEnded();
       }

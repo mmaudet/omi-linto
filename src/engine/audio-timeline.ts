@@ -69,7 +69,6 @@ export function createAudioTimeline(
   async function catchUp(retrievedAt: number | null, connection: number) {
     const heldSince = time.now();
     let boundaries = await callsAfter(callsUntil);
-    const pauses = await pause.periods();
     const feed = createAudioFeed(conversations, voiceActivity);
     catchingUp = feed;
     const decoder = openDecoder();
@@ -124,7 +123,8 @@ export function createAudioTimeline(
       const samples = frames.reduce((count, frame) => count + frame.samples.length, 0);
       if (samples === 0) return;
       const start = end - (samples * 1000) / SAMPLE_RATE;
-      if (feed.dated && pauseBetween(pauses, feed.endAfter(0), start)) await stopForPause();
+      // The Pauses as they stand now: the user may have Paused since the catch-up started.
+      if (feed.dated && pauseBetween(pause.periods(), feed.endAfter(0), start)) await stopForPause();
       if (from === source) {
         feed.keepTime(end, samples);
       } else {

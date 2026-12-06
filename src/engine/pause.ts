@@ -39,6 +39,11 @@ export function pauseBetween(pauses: readonly PausePeriod[], end: number, next: 
 export function createPause({ database, clock, logger }: EnginePorts, store: Store<boolean>) {
   /** The connected Device, if any. */
   let device: LinkConnection | null = null;
+  /**
+   * The Pauses kept, in the order they started, as the database keeps them: those who cut audio read them as each
+   * Pause begins, not as it reaches the database.
+   */
+  let kept: readonly PausePeriod[] = [];
   /** The gain the Device's microphone had before the Pause, which it gets back once the user resumes. */
   let gainBefore: number | null = null;
   /** Those to tell as each Pause begins. */
@@ -78,6 +83,7 @@ export function createPause({ database, clock, logger }: EnginePorts, store: Sto
 
   /** Notes that the Device is away from the phone during the Pause going on. */
   async function deviceAway() {
+    kept = kept.map((period) => (period.end === null ? { ...period, away: true } : period));
     await database.run('UPDATE pauses SET away = 1 WHERE ended_at IS NULL');
   }
 
@@ -100,31 +106,31 @@ export function createPause({ database, clock, logger }: EnginePorts, store: Sto
       return store.get();
     },
 
-    /** The Pauses kept, in the order they started. */
-    async periods(): Promise<PausePeriod[]> {
-      const rows = await database.all<{ started_at: number; ended_at: number | null; away: number }>(
-        'SELECT started_at, ended_at, away FROM pauses ORDER BY started_at',
-      );
-      return rows.map((row) => ({ start: row.started_at, end: row.ended_at, away: row.away !== 0 }));
+    /** The Pauses kept, in the order they started, the one going on included. */
+    periods(): readonly PausePeriod[] {
+      return kept;
     },
 
     /** Forgets the Pauses that ended before `time`: the Device has given the phone all it recorded until then. */
     async forgetBefore(time: number) {
+      kept = kept.filter((period) => period.end === null || period.end >= time);
       await database.run('DELETE FROM pauses WHERE ended_at < ?', [time]);
     },
 
-    /** Reads whether the user had Paused when the app stopped, and the gain to give the microphone back then. */
+    /** Reads the Pauses kept, whether the user had Paused when the app stopped, and the gain to give back then. */
     async load() {
-      const [open] = await database.all<{ started_at: number }>(
-        'SELECT started_at FROM pauses WHERE ended_at IS NULL',
+      const rows = await database.all<{ started_at: number; ended_at: number | null; away: number }>(
+        'SELECT started_at, ended_at, away FROM pauses ORDER BY started_at',
       );
+      kept = rows.map((row) => ({ start: row.started_at, end: row.ended_at, away: row.away !== 0 }));
       const [gain] = await database.all<{ value: string }>('SELECT value FROM settings WHERE key = ?', [
         GAIN_BEFORE_KEY,
       ]);
       gainBefore = gain ? (JSON.parse(gain.value) as number) : null;
+      const paused = kept.some((period) => period.end === null);
       // The app stopped during the Pause: the Device kept what it heard until the phone came back.
-      if (open) await deviceAway();
-      store.update(() => open !== undefined);
+      if (paused) await deviceAway();
+      store.update(() => paused);
     },
 
     /**
@@ -154,16 +160,20 @@ export function createPause({ database, clock, logger }: EnginePorts, store: Sto
 
     async pause() {
       if (store.get()) return;
+      const period = { start: clock.now(), end: null, away: device === null };
+      kept = [...kept, period];
       store.update(() => true);
       for (const begun of followers) begun();
-      await database.run('INSERT INTO pauses (started_at, away) VALUES (?, ?)', [clock.now(), device ? 0 : 1]);
+      await database.run('INSERT INTO pauses (started_at, away) VALUES (?, ?)', [period.start, period.away ? 1 : 0]);
       if (device) await bringDevice(device);
     },
 
     async resume() {
       if (!store.get()) return;
+      const end = clock.now();
+      kept = kept.map((period) => (period.end === null ? { ...period, end } : period));
       store.update(() => false);
-      await database.run('UPDATE pauses SET ended_at = ? WHERE ended_at IS NULL', [clock.now()]);
+      await database.run('UPDATE pauses SET ended_at = ? WHERE ended_at IS NULL', [end]);
       if (device) await bringDevice(device);
     },
   };
