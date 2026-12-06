@@ -102,6 +102,11 @@ const MIGRATIONS: readonly (readonly string[])[] = [
     // The Pauses, by when each started and ended (null while it goes on): the audio that falls in them is not kept.
     'CREATE TABLE pauses (started_at INTEGER NOT NULL, ended_at INTEGER)',
   ],
+  [
+    // Whether the Device was away from the phone at some time during the Pause: only then may it have kept audio of it.
+    // The phone did not note it for the Pauses kept before: they count as away, as all Pauses did then.
+    'ALTER TABLE pauses ADD COLUMN away INTEGER NOT NULL DEFAULT 1',
+  ],
 ];
 
 /** Brings the database to the current schema, each migration in a transaction of its own. */

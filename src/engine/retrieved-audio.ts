@@ -145,14 +145,15 @@ export function createRetrievedAudio(
     }
     const dates = datesOf(stamps);
     const spans = spansOf(stamps, dates);
-    const pauses = await pause.periods();
+    // Only a Pause during which the Device was away may have left audio in its Offline recordings.
+    const pausesAway = (await pause.periods()).filter((period) => period.away);
     let index = 0;
     for (const window of windows) {
       for (const record of await recordsOf(window)) {
         const date = dates[index];
         const span = spans[index];
         index += 1;
-        if (!date || !span || inPause(pauses, span.from, span.to)) continue;
+        if (!date || !span || inPause(pausesAway, span.from, span.to)) continue;
         await take({ ...date, frames: record.frames });
       }
     }

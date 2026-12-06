@@ -239,6 +239,47 @@ describe('Pause', () => {
     expect(engine.getState().conversations).toEqual([]);
   });
 
+  it('keeps none of the audio that the Device recorded once it went away during a Pause made while connected', async () => {
+    const { engine, bluetooth, timers, play, catchUp } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    await engine.commands.setSilenceDuration(SILENCE_DURATION_MS);
+    await engine.commands.pause();
+    device.goOutOfRange();
+    await catchUp();
+
+    await play(device, [...speech, ...silence(5_000)]);
+    await engine.commands.resume();
+    timers.advance(RECORD_WRITTEN_MS);
+    device.comeBackInRange();
+    await catchUp();
+    await play(device, silence(SILENCE_DURATION_MS + 5_000));
+
+    expect(engine.getState().conversations).toEqual([]);
+  });
+
+  it('keeps none of the audio that the Device recorded while the app was stopped during a Pause', async () => {
+    const before = await createTestEngine();
+    const device = before.bluetooth.addDevice();
+    await scanAndPair(before.engine, device);
+    await before.engine.commands.setSilenceDuration(SILENCE_DURATION_MS);
+    await before.engine.commands.pause();
+
+    const restarting = before.restart();
+    // Android ended the app's connection without telling it, and the wearer walked away before the app started again.
+    device.goOutOfRange();
+    const { engine, timers, play, catchUp } = await restarting;
+    await catchUp();
+    await play(device, [...speech, ...silence(5_000)]);
+    timers.advance(RECORD_WRITTEN_MS);
+    device.comeBackInRange();
+    await catchUp();
+    await engine.commands.resume();
+    await play(device, silence(SILENCE_DURATION_MS + 5_000));
+
+    expect(engine.getState().conversations).toEqual([]);
+  });
+
   it('ends the speech that the Device recorded away from the phone where a Pause began, which counts as silence', async () => {
     const { engine, bluetooth, timers, play, catchUp } = await createTestEngine();
     const device = bluetooth.addDevice();
@@ -336,6 +377,29 @@ describe('Pause', () => {
     timers.advance(SILENCE_DURATION_MS);
     device.comeBackInRange();
     await catchUp();
+
+    device.goOutOfRange();
+    await catchUp();
+    await play(device, [...speech, ...silence(5_000)]);
+    timers.advance(RECORD_WRITTEN_MS);
+    device.comeBackInRange();
+    await catchUp();
+    await play(device, silence(SILENCE_DURATION_MS + 5_000));
+
+    expect(engine.getState().conversations).toEqual([
+      expect.objectContaining({ state: 'pending', approximateDate: true }),
+    ]);
+  });
+
+  it('keeps the audio dated approximately that the Device recorded away after a Pause spent connected', async () => {
+    const { engine, bluetooth, timers, play, catchUp } = await createTestEngine();
+    const device = bluetooth.addDevice({ clockSet: false, timeService: false });
+    await scanAndPair(engine, device);
+    await engine.commands.setSilenceDuration(SILENCE_DURATION_MS);
+    // The phone receives all the Device hears during this Pause: the Device keeps none of it.
+    await engine.commands.pause();
+    await play(device, silence(5_000));
+    await engine.commands.resume();
 
     device.goOutOfRange();
     await catchUp();

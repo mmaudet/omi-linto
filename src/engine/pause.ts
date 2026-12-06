@@ -12,6 +12,12 @@ const GAIN_BEFORE_KEY = 'micGainBeforePause';
 export interface PausePeriod {
   readonly start: number;
   readonly end: number | null;
+  /**
+   * Whether the Device was away from the phone at some time during the Pause: the user Paused while it was, it went
+   * away, or the app stopped. The Device keeps what it hears only while no phone receives it, so the Offline recordings
+   * hold audio of a Pause only if it was away.
+   */
+  readonly away: boolean;
 }
 
 /** Whether audio from `start` to `end` falls in one of the Pauses, in part at least. */
@@ -70,6 +76,11 @@ export function createPause({ database, clock, logger }: EnginePorts, store: Sto
     }
   }
 
+  /** Notes that the Device is away from the phone during the Pause going on. */
+  async function deviceAway() {
+    await database.run('UPDATE pauses SET away = 1 WHERE ended_at IS NULL');
+  }
+
   /** Runs the changes to the Device's microphone one after the other, each as the Pause stands when it runs. */
   const serially = createQueue();
 
@@ -91,10 +102,10 @@ export function createPause({ database, clock, logger }: EnginePorts, store: Sto
 
     /** The Pauses kept, in the order they started. */
     async periods(): Promise<PausePeriod[]> {
-      const rows = await database.all<{ started_at: number; ended_at: number | null }>(
-        'SELECT started_at, ended_at FROM pauses ORDER BY started_at',
+      const rows = await database.all<{ started_at: number; ended_at: number | null; away: number }>(
+        'SELECT started_at, ended_at, away FROM pauses ORDER BY started_at',
       );
-      return rows.map((row) => ({ start: row.started_at, end: row.ended_at }));
+      return rows.map((row) => ({ start: row.started_at, end: row.ended_at, away: row.away !== 0 }));
     },
 
     /** Forgets the Pauses that ended before `time`: the Device has given the phone all it recorded until then. */
@@ -111,6 +122,8 @@ export function createPause({ database, clock, logger }: EnginePorts, store: Sto
         GAIN_BEFORE_KEY,
       ]);
       gainBefore = gain ? (JSON.parse(gain.value) as number) : null;
+      // The app stopped during the Pause: the Device kept what it heard until the phone came back.
+      if (open) await deviceAway();
       store.update(() => open !== undefined);
     },
 
@@ -123,7 +136,13 @@ export function createPause({ database, clock, logger }: EnginePorts, store: Sto
       device = connection;
       void bringDevice(connection);
       return () => {
-        if (device === connection) device = null;
+        if (device !== connection) return;
+        device = null;
+        if (store.get()) {
+          deviceAway().catch((error: unknown) => {
+            logger.write({ level: 'error', event: 'pause.failed', details: { reason: reasonOf(error) } });
+          });
+        }
       };
     },
 
@@ -137,7 +156,7 @@ export function createPause({ database, clock, logger }: EnginePorts, store: Sto
       if (store.get()) return;
       store.update(() => true);
       for (const begun of followers) begun();
-      await database.run('INSERT INTO pauses (started_at) VALUES (?)', [clock.now()]);
+      await database.run('INSERT INTO pauses (started_at, away) VALUES (?, ?)', [clock.now(), device ? 0 : 1]);
       if (device) await bringDevice(device);
     },
 
