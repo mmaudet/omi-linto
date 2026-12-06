@@ -138,11 +138,22 @@ const en = {
         'Could not connect. Check that the Device is on, close by, and not connected to another phone.',
     },
   },
+  pause: {
+    pause: 'Pause',
+    resume: 'Resume',
+    paused: 'Paused',
+    explanation: 'The phone keeps nothing. The Device’s microphone is turned down, not off.',
+    deviceButton:
+      'A double tap on the Device’s button also Pauses or resumes. A single tap closes the Conversation in progress.',
+  },
   /** The persistent notification of the service that keeps Capture going while the app is closed. */
   capture: {
     channel: 'Capture',
     connected: { title: 'Capturing', text: 'The Device is connected.' },
     disconnected: { title: 'Device disconnected', text: 'Capture resumes as soon as the Device is back.' },
+    paused: { title: 'Paused', text: 'The phone keeps nothing. The Device’s microphone is turned down, not off.' },
+    pause: 'Pause',
+    resume: 'Resume',
   },
   notices: {
     channel: 'Device alerts',
@@ -300,10 +311,21 @@ const fr: Strings = {
         'Connexion impossible. Vérifiez que l’appareil est allumé, à proximité, et qu’il n’est connecté à aucun autre téléphone.',
     },
   },
+  pause: {
+    pause: 'Mettre en pause',
+    resume: 'Reprendre',
+    paused: 'En pause',
+    explanation: 'Le téléphone ne garde rien. Le micro de l’appareil est baissé, pas coupé.',
+    deviceButton:
+      'Un double appui sur le bouton de l’appareil met aussi en pause ou reprend. Un appui simple termine la conversation en cours.',
+  },
   capture: {
     channel: 'Capture',
     connected: { title: 'Capture en cours', text: 'L’appareil est connecté.' },
     disconnected: { title: 'Appareil déconnecté', text: 'La capture reprendra dès le retour de l’appareil.' },
+    paused: { title: 'En pause', text: 'Le téléphone ne garde rien. Le micro de l’appareil est baissé, pas coupé.' },
+    pause: 'Pause',
+    resume: 'Reprendre',
   },
   notices: {
     channel: 'Alertes de l’appareil',

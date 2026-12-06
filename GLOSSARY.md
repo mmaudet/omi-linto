@@ -23,7 +23,7 @@ The transfer of Offline recordings from the Device to the phone.
 _Avoid_: sync, download, import
 
 **Pause**:
-A state in which nothing is recorded, neither by the phone nor by the Device.
+A state in which the phone keeps nothing of what the Device hears, and the Device turns its microphone down, without silencing it.
 _Avoid_: mute, stop
 
 **Audio timeline**:

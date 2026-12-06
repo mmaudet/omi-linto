@@ -7,6 +7,7 @@ import type { EnginePorts } from './engine';
 import { reasonOf } from './errors';
 import type { HeldAudio, HeldFrame } from './held-audio';
 import { SAMPLE_RATE, type OpusDecoder } from './opus';
+import { pauseBetween, type Pause } from './pause';
 import { createQueue } from './queue';
 import type { RetrievedAudio } from './retrieved-audio';
 import type { TimelineTime } from './timeline-time';
@@ -33,6 +34,7 @@ export function createAudioTimeline(
     openDecoder,
     retrievedAudio,
     callDetection,
+    pause,
   }: {
     time: TimelineTime;
     heldAudio: HeldAudio;
@@ -41,6 +43,7 @@ export function createAudioTimeline(
     openDecoder: () => OpusDecoder;
     retrievedAudio: Pick<RetrievedAudio, 'eachRecord' | 'cutApart' | 'forget'>;
     callDetection: Pick<CallDetection, 'boundaries' | 'forgetBefore'>;
+    pause: Pick<Pause, 'periods' | 'forgetBefore'>;
   },
 ) {
   /** One catch-up at a time, and the phone calls' starts and ends in turn with them. */
@@ -66,6 +69,7 @@ export function createAudioTimeline(
   async function catchUp(retrievedAt: number | null, connection: number) {
     const heldSince = time.now();
     let boundaries = await callsAfter(callsUntil);
+    const pauses = await pause.periods();
     const feed = createAudioFeed(conversations, voiceActivity);
     catchingUp = feed;
     const decoder = openDecoder();
@@ -94,6 +98,12 @@ export function createAudioTimeline(
       await conversations.audioEnded();
     }
 
+    /** The audio handed over stopped where a Pause began: speech cut off ends there, and the audio after starts over. */
+    async function stopForPause() {
+      feed.stop();
+      await conversations.audioEnded();
+    }
+
     /**
      * Hands over frames from `from` that end together at `end`: a record's, or a frame held. `approximate` says that
      * `end` is an estimate.
@@ -113,6 +123,8 @@ export function createAudioTimeline(
       }
       const samples = frames.reduce((count, frame) => count + frame.samples.length, 0);
       if (samples === 0) return;
+      const start = end - (samples * 1000) / SAMPLE_RATE;
+      if (feed.dated && pauseBetween(pauses, feed.endAfter(0), start)) await stopForPause();
       if (from === source) {
         feed.keepTime(end, samples);
       } else {
@@ -121,7 +133,6 @@ export function createAudioTimeline(
         source = from;
         // Each source dates its audio its own way: the first frames from another are dated afresh, though no earlier
         // than where the audio handed over before them ends, which the Device's whole seconds may overlap.
-        const start = end - (samples * 1000) / SAMPLE_RATE;
         feed.dateNextSample(feed.dated ? Math.max(start, feed.endAfter(0)) : start);
       }
       for (const frame of frames) {
@@ -179,8 +190,11 @@ export function createAudioTimeline(
     if (late) await retrievedAudio.cutApart(windows, heldSince);
     await retrievedAudio.forget(windows);
     if (lastHeld > 0) await heldAudio.forget(lastHeld);
-    // The Device has freed the audio recorded before: no audio retrieved later falls in calls that ended before.
-    if (retrievedAt !== null) await callDetection.forgetBefore(retrievedAt);
+    // The Device has freed the audio recorded before: no audio retrieved later falls in calls or Pauses that ended before.
+    if (retrievedAt !== null) {
+      await callDetection.forgetBefore(retrievedAt);
+      await pause.forgetBefore(retrievedAt);
+    }
     logger.write({ level: 'info', event: 'timeline.caughtUp', details: { records, heldFrames, late, failures } });
   }
 

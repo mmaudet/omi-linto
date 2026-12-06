@@ -18,20 +18,27 @@ class NotificationContentRecord : Record {
   @Field
   val text: String = ""
 
-  internal fun toContent() = Content(channelName, title, text)
+  /** The label of the persistent notification's button to Pause or resume; empty for the notices, which have none. */
+  @Field
+  val button: String = ""
+
+  internal fun toContent() = Content(channelName, title, text, button)
 }
 
 /**
  * What the engine needs from Android to go on while the app is closed: the foreground service that shows the
- * Capture state, notifications, and timers that run with the screen off.
+ * Capture state, with its button to Pause or resume, notifications, and timers that run with the screen off.
  */
 class BackgroundModule : Module() {
   private var timers: WakefulTimers? = null
+  private val pauseButtonPressed: () -> Unit = { sendEvent("onPauseButton") }
 
   override fun definition() = ModuleDefinition {
     Name("OmiLintoBackground")
 
-    Events("onTimer")
+    Events("onTimer", "onPauseButton")
+
+    OnCreate { PauseButtonReceiver.listener = pauseButtonPressed }
 
     Function("keepRunning") { content: NotificationContentRecord ->
       CaptureService.keepRunning(context(), content.toContent())
@@ -52,6 +59,8 @@ class BackgroundModule : Module() {
     OnDestroy {
       timers?.close()
       timers = null
+      // A module that JavaScript created again since listens in its place.
+      if (PauseButtonReceiver.listener === pauseButtonPressed) PauseButtonReceiver.listener = null
     }
   }
 

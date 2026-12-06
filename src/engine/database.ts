@@ -98,6 +98,10 @@ const MIGRATIONS: readonly (readonly string[])[] = [
     'ALTER TABLE retrieved_windows ADD COLUMN clock_set_from INTEGER',
     'ALTER TABLE retrieved_windows ADD COLUMN clock_previous_set INTEGER',
   ],
+  [
+    // The Pauses, by when each started and ended (null while it goes on): the audio that falls in them is not kept.
+    'CREATE TABLE pauses (started_at INTEGER NOT NULL, ended_at INTEGER)',
+  ],
 ];
 
 /** Brings the database to the current schema, each migration in a transaction of its own. */

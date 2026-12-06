@@ -1,0 +1,153 @@
+import type { LinkConnection, Unsubscribe } from './device-link';
+import type { EnginePorts } from './engine';
+import { reasonOf } from './errors';
+import { DEFAULT_MIC_GAIN, MIC_GAIN, MUTED_MIC_GAIN, SETTINGS_SERVICE } from './omi';
+import { createQueue } from './queue';
+import type { Store } from './store';
+
+/** The gain to give the Device's microphone back once the user resumes is kept as JSON under this key of settings. */
+const GAIN_BEFORE_KEY = 'micGainBeforePause';
+
+/** A Pause: when it started and ended, in milliseconds since the Unix epoch; its end is null while it goes on. */
+export interface PausePeriod {
+  readonly start: number;
+  readonly end: number | null;
+}
+
+/** Whether audio from `start` to `end` falls in one of the Pauses, in part at least. */
+export function inPause(pauses: readonly PausePeriod[], start: number, end: number): boolean {
+  return pauses.some((pause) => start < (pause.end ?? Infinity) && end > pause.start);
+}
+
+/** Whether one of the Pauses falls between audio that ends at `end` and audio that starts at `next`. */
+export function pauseBetween(pauses: readonly PausePeriod[], end: number, next: number): boolean {
+  return next > end && inPause(pauses, end, next);
+}
+
+/**
+ * Pause: the phone keeps nothing of what the Device hears. The Device's firmware has no mute: the engine turns its
+ * microphone down to the level the firmware calls mute, which lowers it by only 25 to 30 dB (measured for #12), and
+ * neither Capture nor the Retrieval keeps the audio that still comes.
+ * The Pauses are kept, with the gain the microphone had before, through the app's restarts.
+ */
+export function createPause({ database, clock, logger }: EnginePorts, store: Store<boolean>) {
+  /** The connected Device, if any. */
+  let device: LinkConnection | null = null;
+  /** The gain the Device's microphone had before the Pause, which it gets back once the user resumes. */
+  let gainBefore: number | null = null;
+  /** Those to tell as each Pause begins. */
+  const followers = new Set<() => void>();
+
+  async function keepGainBefore(gain: number | null) {
+    gainBefore = gain;
+    if (gain === null) await database.run('DELETE FROM settings WHERE key = ?', [GAIN_BEFORE_KEY]);
+    else {
+      await database.run('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [
+        GAIN_BEFORE_KEY,
+        JSON.stringify(gain),
+      ]);
+    }
+  }
+
+  async function mute(connection: LinkConnection) {
+    try {
+      const [gain] = await connection.read(SETTINGS_SERVICE, MIC_GAIN);
+      // A gain of 0 is the Pause's own; a Device already at 0 before it gets the firmware's default back.
+      if (gain !== undefined && gain !== MUTED_MIC_GAIN) await keepGainBefore(gain);
+      else if (gainBefore === null) await keepGainBefore(DEFAULT_MIC_GAIN);
+      await connection.write(SETTINGS_SERVICE, MIC_GAIN, Uint8Array.of(MUTED_MIC_GAIN));
+    } catch (error) {
+      logger.write({ level: 'warn', event: 'pause.muteFailed', details: { reason: reasonOf(error) } });
+    }
+  }
+
+  async function unmute(connection: LinkConnection, gain: number) {
+    try {
+      await connection.write(SETTINGS_SERVICE, MIC_GAIN, Uint8Array.of(gain));
+      await keepGainBefore(null);
+    } catch (error) {
+      logger.write({ level: 'warn', event: 'pause.unmuteFailed', details: { reason: reasonOf(error) } });
+    }
+  }
+
+  /** Runs the changes to the Device's microphone one after the other, each as the Pause stands when it runs. */
+  const serially = createQueue();
+
+  /**
+   * Turns the microphone of the Device connected over `connection` down if the user has Paused, or gives it back its
+   * gain if they have resumed since it was turned down.
+   */
+  function bringDevice(connection: LinkConnection): Promise<void> {
+    return serially(async () => {
+      if (store.get()) await mute(connection);
+      else if (gainBefore !== null) await unmute(connection, gainBefore);
+    });
+  }
+
+  return {
+    get paused(): boolean {
+      return store.get();
+    },
+
+    /** The Pauses kept, in the order they started. */
+    async periods(): Promise<PausePeriod[]> {
+      const rows = await database.all<{ started_at: number; ended_at: number | null }>(
+        'SELECT started_at, ended_at FROM pauses ORDER BY started_at',
+      );
+      return rows.map((row) => ({ start: row.started_at, end: row.ended_at }));
+    },
+
+    /** Forgets the Pauses that ended before `time`: the Device has given the phone all it recorded until then. */
+    async forgetBefore(time: number) {
+      await database.run('DELETE FROM pauses WHERE ended_at < ?', [time]);
+    },
+
+    /** Reads whether the user had Paused when the app stopped, and the gain to give the microphone back then. */
+    async load() {
+      const [open] = await database.all<{ started_at: number }>(
+        'SELECT started_at FROM pauses WHERE ended_at IS NULL',
+      );
+      const [gain] = await database.all<{ value: string }>('SELECT value FROM settings WHERE key = ?', [
+        GAIN_BEFORE_KEY,
+      ]);
+      gainBefore = gain ? (JSON.parse(gain.value) as number) : null;
+      store.update(() => open !== undefined);
+    },
+
+    /**
+     * Follows the Device just connected, and turns its microphone down if the user has Paused, as something else may
+     * have turned it up since; or gives it back its gain, if the user resumed while it was away. The returned function
+     * stops when it disconnects.
+     */
+    start(connection: LinkConnection): Unsubscribe {
+      device = connection;
+      void bringDevice(connection);
+      return () => {
+        if (device === connection) device = null;
+      };
+    },
+
+    /** Calls `begun` as each Pause begins, before the Device's microphone is turned down; the returned function stops. */
+    follow(begun: () => void): Unsubscribe {
+      followers.add(begun);
+      return () => followers.delete(begun);
+    },
+
+    async pause() {
+      if (store.get()) return;
+      store.update(() => true);
+      for (const begun of followers) begun();
+      await database.run('INSERT INTO pauses (started_at) VALUES (?)', [clock.now()]);
+      if (device) await bringDevice(device);
+    },
+
+    async resume() {
+      if (!store.get()) return;
+      store.update(() => false);
+      await database.run('UPDATE pauses SET ended_at = ? WHERE ended_at IS NULL', [clock.now()]);
+      if (device) await bringDevice(device);
+    },
+  };
+}
+
+export type Pause = ReturnType<typeof createPause>;

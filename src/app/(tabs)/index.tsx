@@ -7,11 +7,13 @@ import type { Conversation, EngineCommands } from '@/engine';
 import { Body, Button, Card, Heading, Screen } from '@/ui/components';
 import { durationAndState, startedAt as startedAtText } from '@/ui/duration-and-state';
 import { useEngine, useEngineState } from '@/ui/engine';
+import { PauseCard } from '@/ui/pause-card';
 import { useDateTimeFormatter, useStrings, type Strings } from '@/ui/strings';
 import { usePalette } from '@/ui/theme';
 
 export default function ConversationsScreen() {
   const conversations = useEngineState((state) => state.conversations);
+  const paused = useEngineState((state) => state.paused);
   const { commands } = useEngine();
   const strings = useStrings();
   const formatDateTime = useDateTimeFormatter();
@@ -19,6 +21,7 @@ export default function ConversationsScreen() {
   if (conversations.length === 0) {
     return (
       <Screen>
+        {paused && <PauseCard />}
         <Heading>{strings.conversations.empty}</Heading>
         <Body muted>{strings.conversations.emptyHint}</Body>
       </Screen>
@@ -30,6 +33,7 @@ export default function ConversationsScreen() {
   const inProgress = conversations[index];
   return (
     <Screen>
+      {paused && <PauseCard />}
       <ConversationCards conversations={conversations.slice(0, Math.max(index, 0))} tools={tools} />
       {inProgress && <ConversationCard key={inProgress.id} conversation={inProgress} tools={tools} />}
       <ConversationCards conversations={conversations.slice(index + 1)} tools={tools} />

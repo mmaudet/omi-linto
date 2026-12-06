@@ -10,6 +10,7 @@ import {
 } from '@/engine';
 import { Body, Button, Card, Heading, Problem, Screen } from '@/ui/components';
 import { useEngine, useEngineState } from '@/ui/engine';
+import { PauseCard } from '@/ui/pause-card';
 import { roundedLoss, useDateTimeFormatter, useStrings, type Strings } from '@/ui/strings';
 
 type DeviceStrings = Strings['device'];
@@ -73,6 +74,7 @@ function Content({ device, retrieval, lostAudio, notificationAccess, commands, s
           {device.paired && (
             <>
               <PairedDevice device={device} retrieval={retrieval} strings={strings} />
+              <PauseCard deviceButton />
               {lostAudio && <LostAudioCard lostAudio={lostAudio} strings={strings} />}
               <NotificationAccessCard access={notificationAccess} commands={commands} strings={strings} />
             </>

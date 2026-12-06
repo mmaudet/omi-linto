@@ -12,5 +12,9 @@
       android:name="io.github.mmaudet.omilinto.background.CaptureService"
       android:exported="false"
       android:foregroundServiceType="connectedDevice" />
+    <!-- The button of its notification, to Pause or resume: only the app's own notification reaches it. -->
+    <receiver
+      android:name="io.github.mmaudet.omilinto.background.PauseButtonReceiver"
+      android:exported="false" />
   </application>
 </manifest>

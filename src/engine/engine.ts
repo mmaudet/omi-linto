@@ -10,6 +10,7 @@ import type { Connectivity } from './connectivity';
 import { createConversations } from './conversations';
 import { migrate, type Database } from './database';
 import { createDeviceController, initialDeviceState } from './device';
+import { followDeviceButton } from './device-button';
 import type { DeviceLink } from './device-link';
 import { reasonOf } from './errors';
 import type { Files } from './files';
@@ -21,6 +22,7 @@ import type { Logger } from './logger';
 import { createLostAudio } from './lost-audio';
 import type { Notifications } from './notifications';
 import { shareDecoder, type OpusDecoder } from './opus';
+import { createPause } from './pause';
 import { createRetrieval } from './retrieval';
 import { createRetrievedAudio } from './retrieved-audio';
 import type { SecureStorage } from './secure-storage';
@@ -80,6 +82,10 @@ export interface EngineCommands {
   setLinToToken(token: string): Promise<TokenCheck>;
   /** Forgets the LinTO token: Conversations then wait as pending. */
   removeLinToToken(): Promise<void>;
+  /** Pauses: the phone keeps nothing of what the Device hears, and the Device turns its microphone down. */
+  pause(): Promise<void>;
+  /** Ends the Pause: the Device's microphone gets its gain back, and the phone keeps its audio again. */
+  resume(): Promise<void>;
 }
 
 export interface Engine {
@@ -106,6 +112,7 @@ export function createEngine(ports: EnginePorts): Engine {
     conversations: [],
     settings: initialSettings,
     transcription: initialTranscription,
+    paused: false,
   });
   const notificationAccess = slice(store, 'notificationAccess');
   const callAccess = slice(store, 'callAccess');
@@ -120,9 +127,10 @@ export function createEngine(ports: EnginePorts): Engine {
   );
   const heldAudio = createHeldAudio(ports);
   const openDecoder = shareDecoder(ports.opusDecoder);
-  const capture = createCapture(ports, openDecoder, conversations, time, heldAudio, silenceDuration);
+  const pause = createPause(ports, slice(store, 'paused'));
+  const capture = createCapture(ports, openDecoder, conversations, time, heldAudio, silenceDuration, pause);
   const callDetection = createCallDetection(ports, async (boundary) => audioTimeline.callBoundary(boundary));
-  const retrievedAudio = createRetrievedAudio(ports, openDecoder, conversations, silenceDuration, callDetection);
+  const retrievedAudio = createRetrievedAudio(ports, openDecoder, conversations, silenceDuration, callDetection, pause);
   const audioTimeline = createAudioTimeline(ports, {
     time,
     heldAudio,
@@ -131,6 +139,7 @@ export function createEngine(ports: EnginePorts): Engine {
     openDecoder,
     retrievedAudio,
     callDetection,
+    pause,
   });
   const lostAudio = createLostAudio(ports, slice(store, 'lostAudio'));
   const retrieval = createRetrieval(ports, slice(store, 'retrieval'), {
@@ -139,17 +148,27 @@ export function createEngine(ports: EnginePorts): Engine {
     settled: audioTimeline.retrievalSettled,
   });
   const device = createDeviceController(ports, slice(store, 'device'), (connection) => {
+    const stopPause = pause.start(connection);
+    const stopButton = followDeviceButton(ports, connection, pause, closeConversation);
     const stopCapture = capture.start(connection, audioTimeline.connected());
     const stopRetrieval = retrieval.start(connection);
     return () => {
       stopRetrieval();
       audioTimeline.disconnected();
       stopCapture();
+      stopButton();
+      stopPause();
     };
   });
   const transcription = createTranscription(ports, slice(store, 'transcription'), slice(store, 'conversations'));
   watchBatteryLevel(ports, slice(store, 'device'));
-  keepCaptureRunning(ports, store);
+  keepCaptureRunning(ports, store, pause);
+
+  async function closeConversation() {
+    capture.restartSpeech();
+    audioTimeline.restartSpeech();
+    await conversations.closeConversation();
+  }
 
   async function checkNotificationAccess() {
     const access = await ports.notifications.checkAccess();
@@ -182,6 +201,8 @@ export function createEngine(ports: EnginePorts): Engine {
       await conversations.load();
       await audioTimeline.load();
       await lostAudio.load();
+      // Before the Device connects: it finds its microphone as the Pause wants it.
+      await pause.load();
       // Capture goes on without call detection, should it fail to start.
       await followCalls().catch((error: unknown) => {
         ports.logger.write({ level: 'error', event: 'call.startFailed', details: { reason: reasonOf(error) } });
@@ -207,11 +228,7 @@ export function createEngine(ports: EnginePorts): Engine {
       },
       startScan: device.startScan,
       pair: device.pair,
-      async closeConversation() {
-        capture.restartSpeech();
-        audioTimeline.restartSpeech();
-        await conversations.closeConversation();
-      },
+      closeConversation,
       async setSilenceDuration(duration) {
         await settings.setSilenceDuration(duration);
         await conversations.silenceDurationChanged();
@@ -228,6 +245,8 @@ export function createEngine(ports: EnginePorts): Engine {
       },
       setLinToToken: transcription.setToken,
       removeLinToToken: transcription.removeToken,
+      pause: () => pause.pause(),
+      resume: () => pause.resume(),
     },
   };
 }

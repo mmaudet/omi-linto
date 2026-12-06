@@ -22,6 +22,38 @@ export const TIME_SERVICE = '19b10030-e8f2-537e-4f6c-d104768a1214';
 export const TIME_WRITE = '19b10031-e8f2-537e-4f6c-d104768a1214';
 export const TIME_READ = '19b10032-e8f2-537e-4f6c-d104768a1214';
 
+/**
+ * The settings service (transport.c at 3f9c5c7): the microphone's gain, one byte from 0 to 8, which the Device applies
+ * at once and keeps through restarts. The firmware has no mute of its own: it calls the lowest level mute (mic.c).
+ */
+export const SETTINGS_SERVICE = '19b10010-e8f2-537e-4f6c-d104768a1214';
+export const MIC_GAIN = '19b10012-e8f2-537e-4f6c-d104768a1214';
+export const MUTED_MIC_GAIN = 0;
+/** The gain of a Device whose gain was never written (DEFAULT_MIC_GAIN in settings.c). */
+export const DEFAULT_MIC_GAIN = 6;
+
+/**
+ * The button service (button.c at 3f9c5c7): the Device notifies what the wearer did as two 32-bit integers,
+ * little-endian, the event first: 1 for a single tap, 2 for a double tap, then 5 once the button is released.
+ */
+export const BUTTON_SERVICE = '23ba7924-0000-1000-7450-346eac492e92';
+export const BUTTON_STATE = '23ba7925-0000-1000-7450-346eac492e92';
+
+export type ButtonTap = 'single' | 'double';
+
+/** The tap the Device's button notified, or null for any other event. */
+export function decodeButtonTap(value: Uint8Array): ButtonTap | null {
+  if (value.length < 4) return null;
+  const event = new DataView(value.buffer, value.byteOffset, 4).getInt32(0, true);
+  return event === 1 ? 'single' : event === 2 ? 'double' : null;
+}
+
+/** The haptic service (haptic.c at 3f9c5c7): the phone writes 1, 2 or 3 for a vibration of 100, 300 or 500 ms. */
+export const HAPTIC_SERVICE = 'cab1ab95-2ea5-4f4d-bb56-874b72cfc984';
+export const HAPTIC = 'cab1ab96-2ea5-4f4d-bb56-874b72cfc984';
+export const VIBRATION_100_MS = 1;
+export const VIBRATION_300_MS = 2;
+
 /** The time to write to set the Device's clock to `now`, in milliseconds since the Unix epoch. */
 export function clockTimeValue(now: number): Uint8Array {
   const value = new DataView(new ArrayBuffer(4));

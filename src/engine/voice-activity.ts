@@ -86,6 +86,19 @@ export function createSpeechDetector(model: VoiceActivity) {
       speaking = false;
       silenceFrom = null;
     },
+
+    /**
+     * Starts over, for audio that does not follow the audio before, as after a Pause: forgets the speech going on, the
+     * audio not yet judged, and what the model drew from the audio before (VADIterator.reset_states in silero-vad).
+     */
+    reset() {
+      state = new Float32Array(STATE_SIZE);
+      context = new Float32Array(CONTEXT);
+      heard += pending.length;
+      pending = new Float32Array(0);
+      speaking = false;
+      silenceFrom = null;
+    },
   };
 }
 

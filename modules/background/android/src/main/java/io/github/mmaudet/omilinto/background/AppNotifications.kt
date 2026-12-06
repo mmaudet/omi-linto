@@ -5,9 +5,14 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.Icon
 
-/** What a notification says, and the name of its channel, all in the user's language. */
-internal data class Content(val channelName: String, val title: String, val text: String)
+/**
+ * What a notification says, and the name of its channel, all in the user's language; and the label of the button to
+ * Pause or resume, which only the persistent notification has.
+ */
+internal data class Content(val channelName: String, val title: String, val text: String, val button: String = "")
 
 /** The app's notification channels, and the notifications it shows on them. */
 internal object AppNotifications {
@@ -23,11 +28,12 @@ internal object AppNotifications {
   fun capture(context: Context, content: Content): Notification {
     // Low importance: the notification stays in the shade, without a sound or a pop-up.
     createChannel(context, CAPTURE_CHANNEL, content.channelName, NotificationManager.IMPORTANCE_LOW)
-    return builder(context, CAPTURE_CHANNEL, content)
+    val builder = builder(context, CAPTURE_CHANNEL, content)
       .setOngoing(true)
       .setShowWhen(false)
       .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-      .build()
+    if (content.button.isNotEmpty()) builder.addAction(pauseButton(context, content.button))
+    return builder.build()
   }
 
   fun notice(context: Context, content: Content): Notification {
@@ -47,6 +53,14 @@ internal object AppNotifications {
   /** Creates the channel, or renames it after the phone's language changed; Android keeps the user's choices. */
   private fun createChannel(context: Context, id: String, name: String, importance: Int) {
     manager(context).createNotificationChannel(NotificationChannel(id, name, importance))
+  }
+
+  /** The button to Pause or resume: it tells the app's own receiver, and opens nothing. */
+  private fun pauseButton(context: Context, label: String): Notification.Action {
+    val intent = Intent(context, PauseButtonReceiver::class.java)
+    val pressed = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+    return Notification.Action.Builder(Icon.createWithResource(context, R.drawable.omilinto_capture), label, pressed)
+      .build()
   }
 
   private fun openApp(context: Context): PendingIntent? {

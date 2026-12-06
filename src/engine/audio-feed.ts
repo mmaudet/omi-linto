@@ -85,6 +85,11 @@ export function createAudioFeed(conversations: Conversations, voiceActivity: Voi
     restartSpeech() {
       detector.restart();
     },
+
+    /** The audio stops here, and the audio after does not follow it, as after a Pause: the detector starts over. */
+    stop() {
+      detector.reset();
+    },
   };
 }
 

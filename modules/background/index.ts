@@ -7,13 +7,19 @@ export interface NotificationContent {
   readonly text: string;
 }
 
+/** What the persistent notification says, with the label of its button to Pause or resume. */
+export interface CaptureContent extends NotificationContent {
+  readonly button: string;
+}
+
 // A type rather than an interface, so that it fits the index signature of the native module's events map.
 type BackgroundEvents = {
   onTimer(event: { id: number }): void;
+  onPauseButton(): void;
 };
 
 declare class OmiLintoBackground extends NativeModule<BackgroundEvents> {
-  keepRunning(content: NotificationContent): void;
+  keepRunning(content: CaptureContent): void;
   showNotice(content: NotificationContent): void;
   notificationsEnabled(): boolean;
   schedule(id: number, delayMs: number): void;
@@ -23,8 +29,14 @@ declare class OmiLintoBackground extends NativeModule<BackgroundEvents> {
 const native = requireNativeModule<OmiLintoBackground>('OmiLintoBackground');
 
 /** Starts the foreground service that keeps Capture going while the app is closed, or updates its notification. */
-export function keepRunning(content: NotificationContent): void {
+export function keepRunning(content: CaptureContent): void {
   native.keepRunning(content);
+}
+
+/** Calls `listener` each time the user presses the notification's button; the returned function stops listening. */
+export function onPauseButton(listener: () => void): () => void {
+  const subscription = native.addListener('onPauseButton', () => listener());
+  return () => subscription.remove();
 }
 
 /** Shows a notice about the Device; the next one replaces it. */

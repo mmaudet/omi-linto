@@ -5,7 +5,8 @@ import { datesOf, type DeviceClock, type RecordDate, type Stamp } from './device
 import type { EnginePorts } from './engine';
 import { reasonOf } from './errors';
 import { FRAME_MS, readStorageRecords, type StorageRecord } from './omi';
-import type { OpusDecoder } from './opus';
+import { SAMPLE_RATE, type OpusDecoder } from './opus';
+import { inPause, pauseBetween, type Pause } from './pause';
 import type { Conversation } from './state';
 import { createStore } from './store';
 import { createTimelineTime } from './timeline-time';
@@ -45,6 +46,42 @@ export interface DatedRecord extends RecordDate {
   readonly frames: readonly Uint8Array[];
 }
 
+/** From when to when a record's audio may lie, in milliseconds since the Unix epoch. */
+interface Span {
+  readonly from: number;
+  readonly to: number;
+}
+
+/**
+ * Where the audio of each record of `stamps`, dated by `dates`, may lie: where the phone dated it, if the date is not an
+ * estimate; else anywhere after the audio of the records before it with dates that are not, before the audio of those
+ * after it, and before the Retrieval that brought it. The Device records in order, but an estimate may be off by a lot.
+ */
+function spansOf(stamps: readonly Stamp[], dates: readonly RecordDate[]): Span[] {
+  const sure = (index: number) => {
+    const date = dates[index];
+    return date && !date.approximate ? date : null;
+  };
+  const froms: number[] = [];
+  let after = -Infinity;
+  for (const [index, stamp] of stamps.entries()) {
+    const date = sure(index);
+    froms[index] = date ? date.end - stamp.durationMs : after;
+    if (date) after = date.end;
+  }
+  const spans: Span[] = [];
+  let before = Infinity;
+  for (let index = stamps.length - 1; index >= 0; index--) {
+    const stamp = stamps[index];
+    if (!stamp) continue;
+    const date = sure(index);
+    const from = froms[index] ?? -Infinity;
+    spans[index] = { from, to: date ? date.end : Math.min(before, stamp.retrievedAt) };
+    if (date) before = from;
+  }
+  return spans;
+}
+
 /**
  * The Offline recordings that Retrieval received: kept until the Retrieval has caught up, then handed to the Audio
  * timeline in the order the Device recorded them (docs/adr/0005-one-audio-timeline.md). Those the timeline has passed
@@ -58,6 +95,7 @@ export function createRetrievedAudio(
   conversations: Conversations,
   silenceDuration: () => number,
   callDetection: Pick<CallDetection, 'boundaries'>,
+  pause: Pick<Pause, 'periods'>,
 ) {
   const { database, voiceActivity, logger } = ports;
 
@@ -85,7 +123,8 @@ export function createRetrievedAudio(
 
   /**
    * Hands the records of `windows` to `take` in order, each with about when its last frame ended: the Device wrote it
-   * then. The dates take every record's time first, a window at a time.
+   * then. The dates take every record's time first, a window at a time. Nothing the Device recorded during a Pause is
+   * kept, nor what it may have, by a date the phone estimated.
    */
   async function eachDated(
     windows: readonly RetrievedWindow[],
@@ -105,11 +144,16 @@ export function createRetrievedAudio(
       });
     }
     const dates = datesOf(stamps);
+    const spans = spansOf(stamps, dates);
+    const pauses = await pause.periods();
     let index = 0;
     for (const window of windows) {
       for (const record of await recordsOf(window)) {
-        const date = dates[index++];
-        if (date) await take({ ...date, frames: record.frames });
+        const date = dates[index];
+        const span = spans[index];
+        index += 1;
+        if (!date || !span || inPause(pauses, span.from, span.to)) continue;
+        await take({ ...date, frames: record.frames });
       }
     }
   }
@@ -127,6 +171,7 @@ export function createRetrievedAudio(
     const feed = createAudioFeed(cutter, voiceActivity);
     const decoder = openDecoder();
     const boundaries = await callDetection.boundaries();
+    const pauses = await pause.periods();
 
     /** Splits the audio at the calls' starts and ends up to `upTo`, as Capture does when the phone tells them. */
     async function splitAtCallsUntil(upTo: number) {
@@ -156,6 +201,11 @@ export function createRetrievedAudio(
       }
       const samples = frames.reduce((count, frame) => count + frame.samples.length, 0);
       if (samples === 0) return;
+      // The audio stopped where a Pause began: speech cut off ends there, and the audio after starts over.
+      if (feed.dated && pauseBetween(pauses, feed.endAfter(0), record.end - (samples * 1000) / SAMPLE_RATE)) {
+        feed.stop();
+        await cutter.audioEnded();
+      }
       feed.keepTime(record.end, samples);
       for (const frame of frames) {
         await splitAtCallsUntil(feed.endAfter(0));

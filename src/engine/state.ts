@@ -128,4 +128,6 @@ export interface EngineState {
   readonly conversations: readonly Conversation[];
   readonly settings: Settings;
   readonly transcription: TranscriptionState;
+  /** Whether the user has Paused: the phone keeps nothing of what the Device hears. */
+  readonly paused: boolean;
 }

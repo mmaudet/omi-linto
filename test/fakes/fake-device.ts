@@ -36,6 +36,28 @@ const MIN_CLOCK_TIME = 1_700_000_000;
 const TIME_SERVICE = '19b10030-e8f2-537e-4f6c-d104768a1214';
 const TIME_WRITE = '19b10031-e8f2-537e-4f6c-d104768a1214';
 const TIME_READ = '19b10032-e8f2-537e-4f6c-d104768a1214';
+// The settings service (transport.c at 3f9c5c7, as the local checkout of BasedHardware/omi has it): the phone reads and
+// writes the microphone's gain, one byte from 0 to 8, which the Device applies at once and keeps through restarts
+// (settings.c). It caps a higher level at 8. mic.c calls level 0 mute; whether the microphone still hears at that level
+// is for a real Device to tell, so the fake sends and keeps what it hears at any level.
+const SETTINGS_SERVICE = '19b10010-e8f2-537e-4f6c-d104768a1214';
+const MIC_GAIN = '19b10012-e8f2-537e-4f6c-d104768a1214';
+/** The gain of a Device whose gain was never written (DEFAULT_MIC_GAIN in settings.c). */
+const DEFAULT_MIC_GAIN = 6;
+const MAX_MIC_GAIN = 8;
+
+// The button service (button.c at 3f9c5c7): the Device notifies what the wearer did as two 32-bit integers in its byte
+// order, little-endian, the event first, then 0: a single tap, or a double tap within 600 ms, then the release once the
+// button stays up. A press of 3 s switches the Device off, which the fake leaves out.
+const BUTTON_SERVICE = '23ba7924-0000-1000-7450-346eac492e92';
+const BUTTON_STATE = '23ba7925-0000-1000-7450-346eac492e92';
+const BUTTON_EVENT = { single: 1, double: 2, release: 5 } as const;
+
+// The haptic service (haptic.c at 3f9c5c7): the phone writes 1, 2 or 3 for a vibration of 100, 300 or 500 ms; the
+// Device ignores any other value.
+const HAPTIC_SERVICE = 'cab1ab95-2ea5-4f4d-bb56-874b72cfc984';
+const HAPTIC = 'cab1ab96-2ea5-4f4d-bb56-874b72cfc984';
+const VIBRATION_MS: Readonly<Record<number, number>> = { 1: 100, 2: 300, 3: 500 };
 /** The Device writes the record it is filling once no frame has come for a second (STORAGE_PACK_IDLE_FLUSH_MS). */
 const IDLE_FLUSH_MS = 1_000;
 /** Every capability of version 1 of the protocol (OMI_CAP_SUPPORTED_MASK), the phone's acknowledgement first. */
@@ -74,6 +96,8 @@ export interface FakeDeviceOptions {
   readonly capacity?: number;
   /** Whether the firmware has the storage service, through which the phone retrieves its records; true by default. */
   readonly storageService?: boolean;
+  /** The microphone's gain, from 0 to 8, as the official app may have left it; the firmware's default, 6, otherwise. */
+  readonly micGain?: number;
 }
 
 type Listener = (value: Uint8Array) => void;
@@ -108,6 +132,8 @@ export class FakeDevice {
   private keptTime: number | null;
   /** The records the Device overwrote because the ring was full, since the ring began (dropped_packets in sd_card.c). */
   private dropped = 0;
+  private gain: number;
+  private readonly vibrated: number[] = [];
   private readonly clockWrites: number[] = [];
   /** Tells the phone's Bluetooth that the Device advertises again, so that a connection it waits to make can be made. */
   private readonly onAdvertising: () => void;
@@ -151,11 +177,36 @@ export class FakeDevice {
     this.timeService = options.timeService ?? true;
     this.storageService = options.storageService ?? true;
     this.capacity = options.capacity ?? RING_CAPACITY;
+    this.gain = options.micGain ?? DEFAULT_MIC_GAIN;
     this.onAdvertising = onAdvertising;
     this.now = now;
     this.startedAt = now();
     this.clock = (options.clockSet ?? true) ? { time: now() + (options.clockAheadMs ?? 0), at: now() } : null;
     this.keptTime = this.clock ? Math.floor(this.clock.time / 1000) : null;
+  }
+
+  /** The microphone's gain, from 0 to 8. */
+  get micGain(): number {
+    return this.gain;
+  }
+
+  /** Something other than this app sets the microphone's gain: the official app, or an update of the firmware. */
+  setMicGain(level: number): void {
+    this.gain = Math.min(level, MAX_MIC_GAIN);
+  }
+
+  /** How long each vibration the phone asked for lasted, in milliseconds, oldest first. */
+  get vibrations(): readonly number[] {
+    return this.vibrated;
+  }
+
+  /** The wearer taps the Device's button once, or twice in a row. */
+  tapButton(taps: 'single' | 'double'): void {
+    for (const event of [BUTTON_EVENT[taps], BUTTON_EVENT.release]) {
+      const value = new DataView(new ArrayBuffer(8));
+      value.setInt32(0, event, true);
+      this.notify(BUTTON_SERVICE, BUTTON_STATE, new Uint8Array(value.buffer));
+    }
   }
 
   /** The times the phone wrote to the Device's clock, in seconds since the Unix epoch, oldest first. */
@@ -344,12 +395,27 @@ export class FakeDevice {
       time.setUint32(0, Math.floor((this.clockTime(this.now()) ?? 0) / 1000), true);
       return new Uint8Array(time.buffer);
     }
+    if (service === SETTINGS_SERVICE && characteristic === MIC_GAIN) return Uint8Array.of(this.gain);
     throw new Error(`The Device has no readable characteristic ${characteristic} in service ${service}`);
   }
 
-  /** A GATT write with response, which the storage service's control characteristic and the time sync service take. */
+  /**
+   * A GATT write with response, which the storage service's control characteristic, the time sync service and the
+   * microphone's gain take.
+   */
   write(service: string, characteristic: string, value: Uint8Array): void {
     this.requireConnection();
+    if (service === SETTINGS_SERVICE && characteristic === MIC_GAIN) {
+      if (value.length !== 1) throw new Error('GATT error 13: invalid attribute value length');
+      this.gain = Math.min(value[0] ?? 0, MAX_MIC_GAIN);
+      return;
+    }
+    if (service === HAPTIC_SERVICE && characteristic === HAPTIC) {
+      if (value.length < 1) throw new Error('GATT error 13: invalid attribute value length');
+      const vibration = VIBRATION_MS[value[0] ?? 0];
+      if (vibration !== undefined) this.vibrated.push(vibration);
+      return;
+    }
     if (this.timeService && service === TIME_SERVICE && characteristic === TIME_WRITE) {
       if (value.length !== 4) throw new Error('GATT error 13: invalid attribute value length');
       // The record written a second after the last frame took the clock's time then.
@@ -385,6 +451,7 @@ export class FakeDevice {
     const notifies =
       (service === BATTERY_SERVICE && characteristic === BATTERY_LEVEL) ||
       (service === OMI_AUDIO_SERVICE && characteristic === AUDIO_DATA) ||
+      (service === BUTTON_SERVICE && characteristic === BUTTON_STATE) ||
       (this.storageService && service === STORAGE_SERVICE && characteristic === STORAGE_CONTROL);
     if (!notifies) {
       throw new Error(`The Device cannot notify characteristic ${characteristic} in service ${service}`);

@@ -36,6 +36,7 @@ class CaptureService : Service() {
     private const val CHANNEL_NAME = "channelName"
     private const val TITLE = "title"
     private const val TEXT = "text"
+    private const val BUTTON = "button"
 
     @Volatile
     private var running = false
@@ -52,6 +53,7 @@ class CaptureService : Service() {
         .putExtra(CHANNEL_NAME, content.channelName)
         .putExtra(TITLE, content.title)
         .putExtra(TEXT, content.text)
+        .putExtra(BUTTON, content.button)
       context.startForegroundService(intent)
     }
 
@@ -59,6 +61,7 @@ class CaptureService : Service() {
       intent.getStringExtra(CHANNEL_NAME).orEmpty(),
       intent.getStringExtra(TITLE).orEmpty(),
       intent.getStringExtra(TEXT).orEmpty(),
+      intent.getStringExtra(BUTTON).orEmpty(),
     )
   }
 }
