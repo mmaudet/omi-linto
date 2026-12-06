@@ -5,6 +5,7 @@ import { createEngine, reasonOf, type Engine } from '@/engine';
 
 import { androidAppExits } from './android-app-exits';
 import { androidCallEvents } from './android-call-events';
+import { androidDevicePresence } from './android-device-presence';
 import { androidNotifications } from './android-notifications';
 import { libopusDecoder, onnxVoiceActivity } from './audio-module';
 import { createBlePlxDeviceLink } from './ble-plx-device-link';
@@ -49,6 +50,7 @@ export function appEngine(): Engine {
       connectivity: expoConnectivity,
       http: createXhrHttp(files),
       appExits: androidAppExits,
+      devicePresence: androidDevicePresence,
     });
     created.start().catch((error: unknown) => {
       logger.write({ level: 'error', event: 'engine.startFailed', details: { reason: reasonOf(error) } });

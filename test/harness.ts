@@ -13,6 +13,7 @@ import { FakeBackgroundRuntime } from './fakes/fake-background-runtime';
 import { FakeBluetooth } from './fakes/fake-bluetooth';
 import { FakeConnectivity } from './fakes/fake-connectivity';
 import type { FakeDevice } from './fakes/fake-device';
+import { FakeDevicePresence } from './fakes/fake-device-presence';
 import { FakeKeepAwake } from './fakes/fake-keep-awake';
 import type { FakeLinTo } from './fakes/fake-linto';
 import { FakeNotifications } from './fakes/fake-notifications';
@@ -48,6 +49,8 @@ export interface TestEngineOptions {
   readonly connectivity?: FakeConnectivity;
   /** The ends of the app's process that Android recorded, to start the app again on the same phone. */
   readonly appExits?: FakeAppExits;
+  /** What Android reports of the Device's presence, to start the app again on the same phone. */
+  readonly devicePresence?: FakeDevicePresence;
   /** When the engine starts, in milliseconds since the Unix epoch. */
   readonly startAt?: number;
 }
@@ -76,6 +79,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
   const secureStorage = options.secureStorage ?? new FakeSecureStorage();
   const connectivity = options.connectivity ?? new FakeConnectivity();
   const appExits = options.appExits ?? new FakeAppExits();
+  const devicePresence = options.devicePresence ?? new FakeDevicePresence();
   const decoder = new StallableDecoder(await createWasmOpusDecoder());
   const engine = createEngine({
     deviceLink: bluetooth,
@@ -94,6 +98,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
     connectivity,
     http: new NodeHttp(files, work, options.linTo?.origin ?? null),
     appExits,
+    devicePresence,
   });
   await engine.start();
 
@@ -140,6 +145,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
     bluetooth.appStopped();
     telephony.appStopped();
     connectivity.appStopped();
+    devicePresence.appStopped();
     return createTestEngine({
       ...options,
       database,
@@ -150,6 +156,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
       secureStorage,
       connectivity,
       appExits,
+      devicePresence,
       startAt: timers.now(),
     });
   }

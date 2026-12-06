@@ -25,10 +25,18 @@ export interface RecordedExit {
   readonly description: string | null;
 }
 
+/** A change of the presence of a Device associated with the app, as Android reported it. */
+export interface DevicePresenceReport {
+  /** When Android reported it, in milliseconds since the Unix epoch. */
+  readonly at: number;
+  readonly change: 'appeared' | 'disappeared' | 'connected' | 'disconnected';
+}
+
 // A type rather than an interface, so that it fits the index signature of the native module's events map.
 type BackgroundEvents = {
   onTimer(event: { id: number }): void;
   onPauseButton(): void;
+  onDevicePresence(): void;
 };
 
 declare class OmiLintoBackground extends NativeModule<BackgroundEvents> {
@@ -38,6 +46,8 @@ declare class OmiLintoBackground extends NativeModule<BackgroundEvents> {
   schedule(id: number, delayMs: number): void;
   cancel(id: number): void;
   recordedExits(): Promise<RecordedExit[]>;
+  observeDevicePresence(): Promise<void>;
+  takeDevicePresence(): DevicePresenceReport[];
 }
 
 const native = requireNativeModule<OmiLintoBackground>('OmiLintoBackground');
@@ -84,4 +94,25 @@ export function onTimer(listener: (id: number) => void): () => void {
 /** The ends of the app's process that Android recorded, the most recent first. */
 export function recordedExits(): Promise<RecordedExit[]> {
   return native.recordedExits();
+}
+
+/**
+ * Asks Android to report the presence of the Devices associated with the app, from Android 16; does nothing before,
+ * nor without an association. Android goes on reporting it after the app's process ends, and starts the process for it.
+ */
+export function observeDevicePresence(): Promise<void> {
+  return native.observeDevicePresence();
+}
+
+/**
+ * Calls `listener` with each change of a Device's presence that Android reports, those it reported while the app's
+ * JavaScript did not run first; the returned function stops listening. Each report goes to one listener only.
+ */
+export function onDevicePresence(listener: (report: DevicePresenceReport) => void): () => void {
+  function takeReports() {
+    for (const report of native.takeDevicePresence()) listener(report);
+  }
+  const subscription = native.addListener('onDevicePresence', takeReports);
+  takeReports();
+  return () => subscription.remove();
 }

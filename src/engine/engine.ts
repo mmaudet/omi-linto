@@ -13,6 +13,7 @@ import { migrate, type Database } from './database';
 import { createDeviceController, initialDeviceState } from './device';
 import { followDeviceButton } from './device-button';
 import type { DeviceLink } from './device-link';
+import type { DevicePresence } from './device-presence';
 import { reasonOf } from './errors';
 import { logAppExits } from './exit-log';
 import type { Files } from './files';
@@ -25,6 +26,7 @@ import { createLostAudio } from './lost-audio';
 import type { Notifications } from './notifications';
 import { shareDecoder, type OpusDecoder } from './opus';
 import { createPause } from './pause';
+import { followDevicePresence } from './presence';
 import { createRetrieval } from './retrieval';
 import { createRetrievedAudio } from './retrieved-audio';
 import type { SecureStorage } from './secure-storage';
@@ -53,6 +55,7 @@ export interface EnginePorts {
   readonly connectivity: Connectivity;
   readonly http: Http;
   readonly appExits: AppExits;
+  readonly devicePresence: DevicePresence;
 }
 
 export interface EngineCommands {
@@ -205,6 +208,11 @@ export function createEngine(ports: EnginePorts): Engine {
       // still says it, and it opens the log of this process.
       await logAppExits(ports).catch((error: unknown) => {
         ports.logger.write({ level: 'warn', event: 'app.exitsLogFailed', details: { reason: reasonOf(error) } });
+      });
+      // Then what Android reported of the Device's presence while the app was not running, such as the Device coming
+      // back in range, for which it may have started the app. Capture goes on without it, should Android not report it.
+      await followDevicePresence(ports).catch((error: unknown) => {
+        ports.logger.write({ level: 'warn', event: 'device.presenceFailed', details: { reason: reasonOf(error) } });
       });
       await settings.load();
       await conversations.load();

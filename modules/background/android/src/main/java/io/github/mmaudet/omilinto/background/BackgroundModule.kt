@@ -27,19 +27,23 @@ class NotificationContentRecord : Record {
 
 /**
  * What the engine needs from Android to go on while the app is closed: the foreground service that shows the
- * Capture state, with its button to Pause or resume, notifications, timers that run with the screen off, and what
- * Android recorded each time it ended the app's process.
+ * Capture state, with its button to Pause or resume, notifications, timers that run with the screen off, what
+ * Android recorded each time it ended the app's process, and what it reports of the Device's presence.
  */
 class BackgroundModule : Module() {
   private var timers: WakefulTimers? = null
   private val pauseButtonPressed: () -> Unit = { sendEvent("onPauseButton") }
+  private val devicePresenceReported: () -> Unit = { sendEvent("onDevicePresence") }
 
   override fun definition() = ModuleDefinition {
     Name("OmiLintoBackground")
 
-    Events("onTimer", "onPauseButton")
+    Events("onTimer", "onPauseButton", "onDevicePresence")
 
-    OnCreate { PauseButtonReceiver.listener = pauseButtonPressed }
+    OnCreate {
+      PauseButtonReceiver.listener = pauseButtonPressed
+      DevicePresence.listener = devicePresenceReported
+    }
 
     Function("keepRunning") { content: NotificationContentRecord ->
       CaptureService.keepRunning(context(), content.toContent())
@@ -59,11 +63,17 @@ class BackgroundModule : Module() {
 
     AsyncFunction("recordedExits") { AppExits.recorded(context()) }
 
+    AsyncFunction("observeDevicePresence") { DevicePresence.observe(context()) }
+
+    // On the JavaScript thread, so that JavaScript gets the reports in the order Android made them.
+    Function("takeDevicePresence") { DevicePresence.take(context()) }
+
     OnDestroy {
       timers?.close()
       timers = null
       // A module that JavaScript created again since listens in its place.
       if (PauseButtonReceiver.listener === pauseButtonPressed) PauseButtonReceiver.listener = null
+      if (DevicePresence.listener === devicePresenceReported) DevicePresence.listener = null
     }
   }
 
