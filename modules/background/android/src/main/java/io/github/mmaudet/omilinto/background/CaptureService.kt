@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import com.facebook.react.ReactApplication
 
 /**
@@ -35,16 +37,28 @@ class CaptureService : Service() {
       ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
     )
     running = true
-    // React Native starts without a screen: the engine starts as the JavaScript loads, connects to the Device again
-    // and updates the notification.
-    if (restartedByAndroid) checkNotNull((application as ReactApplication).reactHost).start()
+    if (restartedByAndroid) startJavaScript()
     // Android starts the service again after it ends the app's process, unless the user force-stops the app.
     return START_STICKY
   }
 
   override fun onDestroy() {
     running = false
+    handler.removeCallbacksAndMessages(null)
     super.onDestroy()
+  }
+
+  private val handler = Handler(Looper.getMainLooper())
+
+  /**
+   * Starts React Native without a screen: the engine starts as the JavaScript loads, connects to the Device again and
+   * updates the notification. Should the JavaScript not run a while later, as with the development build, which loads
+   * it from Metro, the service stops rather than show a Capture that does not run.
+   */
+  private fun startJavaScript() {
+    val host = checkNotNull((application as ReactApplication).reactHost)
+    host.start()
+    handler.postDelayed({ if (host.currentReactContext == null) stopSelf() }, JAVASCRIPT_START_LIMIT_MS)
   }
 
   /** Whether the app may connect to Bluetooth devices, which Android asks of a foreground service of this type. */
@@ -52,6 +66,9 @@ class CaptureService : Service() {
     checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
   companion object {
+    /** How long the JavaScript may take to start after Android starts the service again: a few seconds on a Pixel. */
+    private const val JAVASCRIPT_START_LIMIT_MS = 30_000L
+
     /** The preferences file that keeps what the notification says, for the service's restart by Android. */
     private const val CONTENT_FILE = "captureNotification"
     private const val CHANNEL_NAME = "channelName"

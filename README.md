@@ -25,7 +25,7 @@ The check runs type checking, lint and the tests. The tests build the whole engi
 
 ## Build the development APK
 
-The development APK is an Expo development build: it loads the app's JavaScript from Metro, the development server on your computer.
+The development APK is an Expo development build: it loads the app's JavaScript from Metro, the development server on your computer. After Android ends its process, its Capture service comes back and loads the JavaScript from Metro again, which can fail, as when Metro is not running: the service then stops 30 seconds later, and Capture waits for you to open the app.
 
 **From CI.** Open the latest run of the CI workflow on GitHub Actions, download the `omi-linto-development-apk` artifact, unzip it, and install it with `adb install app-debug.apk`.
 
