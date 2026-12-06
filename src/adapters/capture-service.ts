@@ -14,7 +14,7 @@ export const captureService: BackgroundRuntime = {
     keepRunning({
       channelName: strings.channel,
       ...strings[capture],
-      button: capture === 'paused' ? strings.resume : strings.pause,
+      button: capture === 'connected' || capture === 'disconnected' ? strings.pause : strings.resume,
     });
   },
   onPauseButton,

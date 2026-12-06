@@ -143,6 +143,7 @@ export class FakeDevice {
   private inRange = true;
   private batteryReadWillFail = false;
   private connectionWillFail = false;
+  private micGainWritesToFail = 0;
   /** The firmware numbers every audio notification, on 16 bits that wrap around. */
   private nextPacketId = 0;
   /** The phone connected to the Device. The firmware accepts one connection (CONFIG_BT_MAX_CONN=1). */
@@ -330,6 +331,11 @@ export class FakeDevice {
     this.batteryReadWillFail = true;
   }
 
+  /** The next `count` writes of the microphone's gain fail, as Android writes sometimes do with a GATT error (133). */
+  failMicGainWrites(count: number): void {
+    this.micGainWritesToFail = count;
+  }
+
   /** Transfers stall before they send the record `seq`, until `resumeTransfer`. */
   stallTransferAt(seq: number): void {
     this.stallAt = seq;
@@ -407,6 +413,10 @@ export class FakeDevice {
     this.requireConnection();
     if (service === SETTINGS_SERVICE && characteristic === MIC_GAIN) {
       if (value.length !== 1) throw new Error('GATT error 13: invalid attribute value length');
+      if (this.micGainWritesToFail > 0) {
+        this.micGainWritesToFail -= 1;
+        throw new Error('GATT error 133');
+      }
       this.gain = Math.min(value[0] ?? 0, MAX_MIC_GAIN);
       return;
     }

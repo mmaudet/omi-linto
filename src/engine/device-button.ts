@@ -15,13 +15,14 @@ import { createQueue } from './queue';
 
 /**
  * Follows the button of the Device connected over `connection`: a single tap closes the Conversation in progress, and
- * a double tap Pauses or resumes, which the Device confirms by vibrating, 300 ms on Pause and 100 ms on resume. Taps
- * are handled in turn. The returned function stops.
+ * a double tap Pauses or resumes, which the Device confirms by vibrating, 300 ms on Pause and 100 ms on resume. It
+ * does not confirm a Pause for which the phone could not turn its microphone down. Taps are handled in turn. The
+ * returned function stops.
  */
 export function followDeviceButton(
   { logger }: EnginePorts,
   connection: LinkConnection,
-  pause: Pick<Pause, 'paused' | 'pause' | 'resume'>,
+  pause: Pick<Pause, 'paused' | 'micNotTurnedDown' | 'pause' | 'resume'>,
   closeConversation: () => Promise<void>,
 ): Unsubscribe {
   const enqueue = createQueue();
@@ -40,7 +41,7 @@ export function followDeviceButton(
       await vibrate(VIBRATION_100_MS);
     } else {
       await pause.pause();
-      await vibrate(VIBRATION_300_MS);
+      if (!pause.micNotTurnedDown) await vibrate(VIBRATION_300_MS);
     }
   }
 

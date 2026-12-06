@@ -18,13 +18,19 @@ export function keepCaptureRunning(
   let shown: CaptureState | null = null;
   let notificationAccess = store.get().notificationAccess;
   store.subscribe(() => {
-    const { device, paused, notificationAccess: access } = store.get();
+    const { device, paused, micNotTurnedDown, notificationAccess: access } = store.get();
     // Android shows nothing of a notification posted before the user allowed notifications, even once they do.
     if (access === 'granted' && (notificationAccess === 'notGranted' || notificationAccess === 'blocked')) shown = null;
     notificationAccess = access;
     // Android runs the app in the background for a Bluetooth device only once the app may connect to one.
     if (!device.paired || device.bluetoothAccess !== 'granted') return;
-    const capture: CaptureState = paused ? 'paused' : device.connection === 'connected' ? 'connected' : 'disconnected';
+    const capture: CaptureState = paused
+      ? micNotTurnedDown
+        ? 'pausedMicNotTurnedDown'
+        : 'paused'
+      : device.connection === 'connected'
+        ? 'connected'
+        : 'disconnected';
     if (capture === shown) return;
     shown = capture;
     background.keepRunning(capture).catch((error: unknown) => {

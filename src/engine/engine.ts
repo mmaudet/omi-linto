@@ -113,6 +113,7 @@ export function createEngine(ports: EnginePorts): Engine {
     settings: initialSettings,
     transcription: initialTranscription,
     paused: false,
+    micNotTurnedDown: false,
   });
   const notificationAccess = slice(store, 'notificationAccess');
   const callAccess = slice(store, 'callAccess');
@@ -127,7 +128,7 @@ export function createEngine(ports: EnginePorts): Engine {
   );
   const heldAudio = createHeldAudio(ports);
   const openDecoder = shareDecoder(ports.opusDecoder);
-  const pause = createPause(ports, slice(store, 'paused'));
+  const pause = createPause(ports, slice(store, 'paused'), slice(store, 'micNotTurnedDown'));
   const capture = createCapture(ports, openDecoder, conversations, time, heldAudio, silenceDuration, pause);
   const callDetection = createCallDetection(ports, async (boundary) => audioTimeline.callBoundary(boundary));
   const retrievedAudio = createRetrievedAudio(ports, openDecoder, conversations, silenceDuration, callDetection, pause);

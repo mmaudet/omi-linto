@@ -130,4 +130,9 @@ export interface EngineState {
   readonly transcription: TranscriptionState;
   /** Whether the user has Paused: the phone keeps nothing of what the Device hears. */
   readonly paused: boolean;
+  /**
+   * Whether the phone could not turn the Device's microphone down during the Pause going on, as it tried at the
+   * Pause's start or at the Device's last connection. The phone keeps nothing all the same.
+   */
+  readonly micNotTurnedDown: boolean;
 }

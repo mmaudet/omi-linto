@@ -36,7 +36,11 @@ export function pauseBetween(pauses: readonly PausePeriod[], end: number, next: 
  * neither Capture nor the Retrieval keeps the audio that still comes.
  * The Pauses are kept, with the gain the microphone had before, through the app's restarts.
  */
-export function createPause({ database, clock, logger }: EnginePorts, store: Store<boolean>) {
+export function createPause(
+  { database, clock, logger }: EnginePorts,
+  store: Store<boolean>,
+  notTurnedDown: Store<boolean>,
+) {
   /** The connected Device, if any. */
   let device: LinkConnection | null = null;
   /**
@@ -60,21 +64,34 @@ export function createPause({ database, clock, logger }: EnginePorts, store: Sto
     }
   }
 
+  /** Runs `attempt`, and once more if it fails, as Android's reads and writes sometimes do with a GATT error. */
+  async function twice(attempt: () => Promise<void>) {
+    try {
+      await attempt();
+    } catch {
+      await attempt();
+    }
+  }
+
   async function mute(connection: LinkConnection) {
     try {
-      const [gain] = await connection.read(SETTINGS_SERVICE, MIC_GAIN);
-      // A gain of 0 is the Pause's own; a Device already at 0 before it gets the firmware's default back.
-      if (gain !== undefined && gain !== MUTED_MIC_GAIN) await keepGainBefore(gain);
-      else if (gainBefore === null) await keepGainBefore(DEFAULT_MIC_GAIN);
-      await connection.write(SETTINGS_SERVICE, MIC_GAIN, Uint8Array.of(MUTED_MIC_GAIN));
+      await twice(async () => {
+        const [gain] = await connection.read(SETTINGS_SERVICE, MIC_GAIN);
+        // A gain of 0 is the Pause's own; a Device already at 0 before it gets the firmware's default back.
+        if (gain !== undefined && gain !== MUTED_MIC_GAIN) await keepGainBefore(gain);
+        else if (gainBefore === null) await keepGainBefore(DEFAULT_MIC_GAIN);
+        await connection.write(SETTINGS_SERVICE, MIC_GAIN, Uint8Array.of(MUTED_MIC_GAIN));
+      });
+      notTurnedDown.update(() => false);
     } catch (error) {
+      notTurnedDown.update(() => store.get());
       logger.write({ level: 'warn', event: 'pause.muteFailed', details: { reason: reasonOf(error) } });
     }
   }
 
   async function unmute(connection: LinkConnection, gain: number) {
     try {
-      await connection.write(SETTINGS_SERVICE, MIC_GAIN, Uint8Array.of(gain));
+      await twice(() => connection.write(SETTINGS_SERVICE, MIC_GAIN, Uint8Array.of(gain)));
       await keepGainBefore(null);
     } catch (error) {
       logger.write({ level: 'warn', event: 'pause.unmuteFailed', details: { reason: reasonOf(error) } });
@@ -104,6 +121,11 @@ export function createPause({ database, clock, logger }: EnginePorts, store: Sto
   return {
     get paused(): boolean {
       return store.get();
+    },
+
+    /** Whether the phone could not turn the Device's microphone down during the Pause going on. */
+    get micNotTurnedDown(): boolean {
+      return notTurnedDown.get();
     },
 
     /** The Pauses kept, in the order they started, the one going on included. */
@@ -173,6 +195,7 @@ export function createPause({ database, clock, logger }: EnginePorts, store: Sto
       const end = clock.now();
       kept = kept.map((period) => (period.end === null ? { ...period, end } : period));
       store.update(() => false);
+      notTurnedDown.update(() => false);
       await database.run('UPDATE pauses SET ended_at = ? WHERE ended_at IS NULL', [end]);
       if (device) await bringDevice(device);
     },

@@ -143,6 +143,7 @@ const en = {
     resume: 'Resume',
     paused: 'Paused',
     explanation: 'The phone keeps nothing. The Device’s microphone is turned down, not off.',
+    micNotTurnedDown: 'The phone keeps nothing. The Device’s microphone could not be turned down.',
     deviceButton:
       'A double tap on the Device’s button also Pauses or resumes. A single tap closes the Conversation in progress.',
   },
@@ -152,6 +153,10 @@ const en = {
     connected: { title: 'Capturing', text: 'The Device is connected.' },
     disconnected: { title: 'Device disconnected', text: 'Capture resumes as soon as the Device is back.' },
     paused: { title: 'Paused', text: 'The phone keeps nothing. The Device’s microphone is turned down, not off.' },
+    pausedMicNotTurnedDown: {
+      title: 'Paused',
+      text: 'The phone keeps nothing. The Device’s microphone could not be turned down.',
+    },
     pause: 'Pause',
     resume: 'Resume',
   },
@@ -316,6 +321,7 @@ const fr: Strings = {
     resume: 'Reprendre',
     paused: 'En pause',
     explanation: 'Le téléphone ne garde rien. Le micro de l’appareil est baissé, pas coupé.',
+    micNotTurnedDown: 'Le téléphone ne garde rien. Le micro de l’appareil n’a pas pu être baissé.',
     deviceButton:
       'Un double appui sur le bouton de l’appareil met aussi en pause ou reprend. Un appui simple termine la conversation en cours.',
   },
@@ -324,6 +330,10 @@ const fr: Strings = {
     connected: { title: 'Capture en cours', text: 'L’appareil est connecté.' },
     disconnected: { title: 'Appareil déconnecté', text: 'La capture reprendra dès le retour de l’appareil.' },
     paused: { title: 'En pause', text: 'Le téléphone ne garde rien. Le micro de l’appareil est baissé, pas coupé.' },
+    pausedMicNotTurnedDown: {
+      title: 'En pause',
+      text: 'Le téléphone ne garde rien. Le micro de l’appareil n’a pas pu être baissé.',
+    },
     pause: 'Pause',
     resume: 'Reprendre',
   },

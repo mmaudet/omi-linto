@@ -85,6 +85,54 @@ describe('Pause', () => {
     expect(device.vibrations).toEqual([300, 100]);
   });
 
+  it("writes the microphone's gain a second time when the first write fails, and the Device then vibrates", async () => {
+    const { engine, bluetooth, catchUp } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    device.failMicGainWrites(1);
+
+    device.tapButton('double');
+    await catchUp();
+
+    expect(device.micGain).toBe(0);
+    expect(device.vibrations).toEqual([300]);
+  });
+
+  it("says that the Device's microphone could not be turned down, keeps nothing all the same, and the Device does not vibrate", async () => {
+    const { engine, bluetooth, background, catchUp, play } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    device.failMicGainWrites(2);
+
+    device.tapButton('double');
+    await catchUp();
+    await play(device, [...speech, ...silence(5_000)]);
+
+    expect(engine.getState()).toEqual(
+      expect.objectContaining({ paused: true, micNotTurnedDown: true, conversations: [] }),
+    );
+    expect(background.notification).toBe('pausedMicNotTurnedDown');
+    expect(device.micGain).toBe(6);
+    expect(device.vibrations).toEqual([]);
+  });
+
+  it("turns the Device's microphone down at the next connection after it could not, and no longer says it could not", async () => {
+    const { engine, bluetooth, background, catchUp } = await createTestEngine();
+    const device = bluetooth.addDevice();
+    await scanAndPair(engine, device);
+    device.failMicGainWrites(2);
+    await engine.commands.pause();
+
+    device.goOutOfRange();
+    await catchUp();
+    device.comeBackInRange();
+    await catchUp();
+
+    expect(device.micGain).toBe(0);
+    expect(engine.getState().micNotTurnedDown).toBe(false);
+    expect(background.notification).toBe('paused');
+  });
+
   it('shows the Pause in the persistent notification, whose button Pauses and resumes', async () => {
     const { engine, bluetooth, background, catchUp } = await createTestEngine();
     const device = bluetooth.addDevice();
