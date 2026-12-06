@@ -201,6 +201,11 @@ export function createEngine(ports: EnginePorts): Engine {
   return {
     async start() {
       await migrate(ports.database);
+      // First, why the app's process ended before, as Android tells it: should a later step of the start fail, the log
+      // still says it, and it opens the log of this process.
+      await logAppExits(ports).catch((error: unknown) => {
+        ports.logger.write({ level: 'warn', event: 'app.exitsLogFailed', details: { reason: reasonOf(error) } });
+      });
       await settings.load();
       await conversations.load();
       await audioTimeline.load();
@@ -217,10 +222,6 @@ export function createEngine(ports: EnginePorts): Engine {
       // Capture goes on without transcription, should it fail to start.
       await transcription.start().catch((error: unknown) => {
         ports.logger.write({ level: 'error', event: 'transcription.startFailed', details: { reason: reasonOf(error) } });
-      });
-      // Why the app's process ended before: Android tells it, and the log keeps it.
-      await logAppExits(ports).catch((error: unknown) => {
-        ports.logger.write({ level: 'warn', event: 'app.exitsLogFailed', details: { reason: reasonOf(error) } });
       });
     },
     getState: store.get,

@@ -39,6 +39,17 @@ describe('Exits of the app', () => {
     });
   });
 
+  it('opens the log of a start with the exits, before the Device reconnects', async () => {
+    const appExits = new FakeAppExits();
+    const before = await createTestEngine({ appExits });
+    await scanAndPair(before.engine, before.bluetooth.addDevice());
+    appExits.record(NIGHT_KILL);
+
+    const { logs } = await before.restart();
+
+    expect(logs.events()[0]).toBe('app.exited');
+  });
+
   it('starts all the same when Android cannot tell the exits, and the log says so', async () => {
     const appExits = new FakeAppExits();
     appExits.failNextRead();
