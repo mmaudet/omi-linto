@@ -11,6 +11,7 @@ import type { Connectivity } from './connectivity';
 import { createConversations } from './conversations';
 import { migrate, type Database } from './database';
 import { createDeviceController, initialDeviceState } from './device';
+import type { DeviceAssociation } from './device-association';
 import { followDeviceButton } from './device-button';
 import type { DeviceLink } from './device-link';
 import type { DevicePresence } from './device-presence';
@@ -56,6 +57,7 @@ export interface EnginePorts {
   readonly http: Http;
   readonly appExits: AppExits;
   readonly devicePresence: DevicePresence;
+  readonly deviceAssociation: DeviceAssociation;
 }
 
 export interface EngineCommands {
@@ -70,6 +72,13 @@ export interface EngineCommands {
   startScan(): Promise<void>;
   /** Chooses this Device as the user's and connects to it. */
   pair(deviceId: string): Promise<void>;
+  /**
+   * Shows Android's dialog to associate the paired Device with the app, while the association is offered: Android can
+   * then start the app again when the Device comes back in range. The Device disconnects while Android looks for it.
+   */
+  associateDevice(): Promise<void>;
+  /** The user chose « Not now »: the app no longer offers to associate the paired Device with it. */
+  declineAssociation(): Promise<void>;
   /** Closes the Conversation in progress now, without waiting for the silence. Speech that goes on opens the next. */
   closeConversation(): Promise<void>;
   /** Changes how long a silence closes the Conversation in progress after, the one going on included. */
@@ -245,6 +254,8 @@ export function createEngine(ports: EnginePorts): Engine {
       },
       startScan: device.startScan,
       pair: device.pair,
+      associateDevice: device.associate,
+      declineAssociation: device.declineAssociation,
       closeConversation,
       async setSilenceDuration(duration) {
         await settings.setSilenceDuration(duration);

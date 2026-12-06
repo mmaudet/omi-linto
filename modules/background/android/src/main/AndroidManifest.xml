@@ -10,6 +10,8 @@
   <uses-permission android:name="android.permission.REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE" />
   <!-- Starting Capture from the background when Android reports that Device in range. -->
   <uses-permission android:name="android.permission.REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND" />
+  <!-- Android's dialog to associate the Device with the app; the phones without it install the app all the same. -->
+  <uses-feature android:name="android.software.companion_device_setup" android:required="false" />
 
   <application>
     <service

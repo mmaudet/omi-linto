@@ -77,6 +77,7 @@ function Content({ device, retrieval, lostAudio, notificationAccess, commands, s
               <PauseCard deviceButton />
               {lostAudio && <LostAudioCard lostAudio={lostAudio} strings={strings} />}
               <NotificationAccessCard access={notificationAccess} commands={commands} strings={strings} />
+              <AssociationCard device={device} commands={commands} strings={strings} />
             </>
           )}
           {device.bluetooth === 'off' && <Body>{strings.bluetoothOff}</Body>}
@@ -167,6 +168,33 @@ function NotificationAccessCard({
           <Button label={strings.accessContinue} onPress={() => void commands.requestNotificationAccess()} />
         </>
       )}
+    </Card>
+  );
+}
+
+/**
+ * Offers to associate the paired Device with the app, so that Android starts the app again when the Device comes back
+ * in range: until the user associates it or chooses Not now, from Android 16.
+ */
+function AssociationCard({ device, commands, strings }: Props) {
+  if (device.association !== 'offered' && device.association !== 'associating') return null;
+  const associating = device.association === 'associating';
+  return (
+    <Card>
+      <Heading>{strings.associationTitle}</Heading>
+      <Body>{strings.associationExplanation}</Body>
+      <Button
+        label={associating ? strings.associationSearching : strings.associationContinue}
+        busy={associating}
+        // During the pairing's connection, the app cannot let the Device go.
+        disabled={associating || device.connection === 'connecting'}
+        onPress={() => void commands.associateDevice()}
+      />
+      <Button
+        label={strings.associationNotNow}
+        disabled={associating}
+        onPress={() => void commands.declineAssociation()}
+      />
     </Card>
   );
 }

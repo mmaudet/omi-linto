@@ -32,6 +32,9 @@ export interface DevicePresenceReport {
   readonly change: 'appeared' | 'disappeared' | 'connected' | 'disconnected';
 }
 
+/** How Android's association dialog ended. */
+export type DeviceAssociationOutcome = 'associated' | 'refused' | 'notFound' | 'cancelled';
+
 // A type rather than an interface, so that it fits the index signature of the native module's events map.
 type BackgroundEvents = {
   onTimer(event: { id: number }): void;
@@ -48,6 +51,9 @@ declare class OmiLintoBackground extends NativeModule<BackgroundEvents> {
   recordedExits(): Promise<RecordedExit[]>;
   observeDevicePresence(): Promise<void>;
   takeDevicePresence(): DevicePresenceReport[];
+  deviceAssociationAvailable(): boolean;
+  isDeviceAssociated(address: string): Promise<boolean>;
+  associateDevice(address: string): Promise<DeviceAssociationOutcome>;
 }
 
 const native = requireNativeModule<OmiLintoBackground>('OmiLintoBackground');
@@ -115,4 +121,23 @@ export function onDevicePresence(listener: (report: DevicePresenceReport) => voi
   const subscription = native.addListener('onDevicePresence', takeReports);
   takeReports();
   return () => subscription.remove();
+}
+
+/** Whether Android can associate a Device with the app and report its presence: from Android 16. */
+export function deviceAssociationAvailable(): boolean {
+  return native.deviceAssociationAvailable();
+}
+
+/** Whether the Device with this Bluetooth address is associated with the app. */
+export function isDeviceAssociated(address: string): Promise<boolean> {
+  return native.isDeviceAssociated(address);
+}
+
+/**
+ * Shows Android's dialog over the app's screen: it looks for the Device with this Bluetooth address among those that
+ * advertise, for 20 s at most, and asks the user to associate it with the app. Resolves once the dialog has ended;
+ * rejects when Android could not show it, as without a screen, or could not make the association.
+ */
+export function associateDevice(address: string): Promise<DeviceAssociationOutcome> {
+  return native.associateDevice(address);
 }

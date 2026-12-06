@@ -118,6 +118,13 @@ function open(
     attempt.phase = 'closed';
     disconnection.remove();
   };
+  const cancel = () => {
+    if (attempt.cancelled) return;
+    attempt.cancelled = true;
+    close();
+    // Ends the wait, or the connection made meanwhile; the closed phase keeps onDisconnected from running.
+    manager.cancelDeviceConnection(id).catch(() => undefined);
+  };
   const connection = (async () => {
     try {
       await manager.connectToDevice(id, { requestMTU: MTU, ...options });
@@ -131,21 +138,13 @@ function open(
       throw toError(error);
     }
     attempt.phase = 'connected';
-    return linkConnection(manager, id);
+    return linkConnection(manager, id, cancel);
   })();
-  return {
-    connection,
-    cancel() {
-      if (attempt.cancelled) return;
-      attempt.cancelled = true;
-      close();
-      // Ends the wait, or the connection made meanwhile; the closed phase keeps onDisconnected from running.
-      manager.cancelDeviceConnection(id).catch(() => undefined);
-    },
-  };
+  return { connection, cancel };
 }
 
-function linkConnection(manager: BleManager, id: string): LinkConnection {
+/** The connection made to the peripheral with this id; `close` ends it as a cancel of its attempt does. */
+function linkConnection(manager: BleManager, id: string, close: () => void): LinkConnection {
   return {
     async read(service, characteristic) {
       const { value } = await manager.readCharacteristicForDevice(id, service, characteristic);
@@ -163,6 +162,8 @@ function linkConnection(manager: BleManager, id: string): LinkConnection {
     async write(service, characteristic, value) {
       await manager.writeCharacteristicWithResponseForDevice(id, service, characteristic, encodeBase64(value));
     },
+
+    close,
   };
 }
 

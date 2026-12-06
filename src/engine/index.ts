@@ -6,6 +6,7 @@ export type { SilenceDuration } from './settings';
 export type { Engine, EngineCommands, EnginePorts } from './engine';
 export type { Advertisement, DeviceLink, LinkConnection, PendingConnection, Unsubscribe } from './device-link';
 export type { DevicePresence, PresenceReport } from './device-presence';
+export type { AssociationOutcome, DeviceAssociation } from './device-association';
 export type { AppExit, AppExits } from './app-exits';
 export type { BackgroundRuntime, CaptureState } from './background-runtime';
 export type { CallEvent, CallEvents } from './call-events';
@@ -15,6 +16,7 @@ export type { TokenCheck } from './linto';
 export type { SecureStorage } from './secure-storage';
 export type {
   Access,
+  AssociationState,
   BluetoothAccess,
   BluetoothStatus,
   CallAccess,

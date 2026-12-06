@@ -5,6 +5,7 @@ import { createEngine, reasonOf, type Engine } from '@/engine';
 
 import { androidAppExits } from './android-app-exits';
 import { androidCallEvents } from './android-call-events';
+import { androidDeviceAssociation } from './android-device-association';
 import { androidDevicePresence } from './android-device-presence';
 import { androidNotifications } from './android-notifications';
 import { libopusDecoder, onnxVoiceActivity } from './audio-module';
@@ -51,6 +52,7 @@ export function appEngine(): Engine {
       http: createXhrHttp(files),
       appExits: androidAppExits,
       devicePresence: androidDevicePresence,
+      deviceAssociation: androidDeviceAssociation,
     });
     created.start().catch((error: unknown) => {
       logger.write({ level: 'error', event: 'engine.startFailed', details: { reason: reasonOf(error) } });

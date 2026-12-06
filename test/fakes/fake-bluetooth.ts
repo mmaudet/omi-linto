@@ -106,6 +106,11 @@ export class FakeBluetooth implements DeviceLink {
     return this.scan !== null;
   }
 
+  /** Whether a scan would hear the Device with this id now, as Android's association dialog looks for it. */
+  hears(id: string): boolean {
+    return this.status === 'on' && this.devices().some((device) => device.id === id && device.advertisement());
+  }
+
   /** Android refuses the next scan, as it does when an app starts too many scans in a short time. */
   failNextScan(): void {
     this.scanWillFail = true;
@@ -222,6 +227,7 @@ export class FakeBluetooth implements DeviceLink {
           await Promise.resolve();
           device.write(service, characteristic, value);
         },
+        close: () => link.close(),
       },
       close: () => {
         closed = true;

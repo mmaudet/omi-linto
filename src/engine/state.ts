@@ -32,6 +32,13 @@ export type BluetoothStatus = 'unknown' | 'on' | 'off' | 'unsupported';
 
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected';
 
+/**
+ * Where the association of the paired Device with the app stands, which lets Android start the app again when the
+ * Device comes back in range, from Android 16: not offered (before Android 16, while no Device is paired, or until the
+ * engine has read it), offered to the user, being made in Android's dialog, made, or declined by the user for good.
+ */
+export type AssociationState = 'notOffered' | 'offered' | 'associating' | 'associated' | 'declined';
+
 /** The last thing that went wrong with the Device, until the user tries again. */
 export type DeviceProblem = 'scanFailed' | 'noDeviceFound' | 'connectionFailed';
 
@@ -45,6 +52,7 @@ export interface DeviceState {
   /** Percentage reported by the connected Device; null while it is not connected or has not said. */
   readonly batteryLevel: number | null;
   readonly problem: DeviceProblem | null;
+  readonly association: AssociationState;
 }
 
 /**

@@ -13,6 +13,7 @@ import { FakeBackgroundRuntime } from './fakes/fake-background-runtime';
 import { FakeBluetooth } from './fakes/fake-bluetooth';
 import { FakeConnectivity } from './fakes/fake-connectivity';
 import type { FakeDevice } from './fakes/fake-device';
+import { FakeDeviceAssociation } from './fakes/fake-device-association';
 import { FakeDevicePresence } from './fakes/fake-device-presence';
 import { FakeKeepAwake } from './fakes/fake-keep-awake';
 import type { FakeLinTo } from './fakes/fake-linto';
@@ -51,6 +52,8 @@ export interface TestEngineOptions {
   readonly appExits?: FakeAppExits;
   /** What Android reports of the Device's presence, to start the app again on the same phone. */
   readonly devicePresence?: FakeDevicePresence;
+  /** Android's association of Devices with the app, to start the app again on the same phone; Android 16 by default. */
+  readonly deviceAssociation?: FakeDeviceAssociation;
   /** When the engine starts, in milliseconds since the Unix epoch. */
   readonly startAt?: number;
 }
@@ -80,6 +83,9 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
   const connectivity = options.connectivity ?? new FakeConnectivity();
   const appExits = options.appExits ?? new FakeAppExits();
   const devicePresence = options.devicePresence ?? new FakeDevicePresence();
+  const deviceAssociation = options.deviceAssociation ?? new FakeDeviceAssociation();
+  deviceAssociation.useBluetooth(bluetooth);
+  devicePresence.useAssociation(deviceAssociation);
   const decoder = new StallableDecoder(await createWasmOpusDecoder());
   const engine = createEngine({
     deviceLink: bluetooth,
@@ -99,6 +105,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
     http: new NodeHttp(files, work, options.linTo?.origin ?? null),
     appExits,
     devicePresence,
+    deviceAssociation,
   });
   await engine.start();
 
@@ -157,6 +164,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
       connectivity,
       appExits,
       devicePresence,
+      deviceAssociation,
       startAt: timers.now(),
     });
   }

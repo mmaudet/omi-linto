@@ -1,8 +1,10 @@
 import type { Advertisement, LinkConnection, PendingConnection, Unsubscribe } from './device-link';
+import type { AssociationOutcome } from './device-association';
 import type { EnginePorts } from './engine';
 import { reasonOf } from './errors';
 import { BATTERY_LEVEL, BATTERY_SERVICE, OMI_SERVICE, decodeBatteryLevel, isDevice } from './omi';
-import type { DeviceState, NearbyDevice, PairedDevice } from './state';
+import { observeDevicePresence } from './presence';
+import type { AssociationState, DeviceState, NearbyDevice, PairedDevice } from './state';
 import type { Store } from './store';
 
 export const initialDeviceState: DeviceState = {
@@ -14,6 +16,7 @@ export const initialDeviceState: DeviceState = {
   connection: 'disconnected',
   batteryLevel: null,
   problem: null,
+  association: 'notOffered',
 };
 
 /** A scan stops by itself after this long, to spare the phone's battery. */
@@ -22,16 +25,25 @@ const SCAN_DURATION_MS = 30_000;
 /** After the phone failed to look for the paired Device or to connect to it, the app tries again this much later. */
 const RETRY_DELAY_MS = 10_000;
 
+/** Android's association dialog looks for the Device this long at most, then gives up. */
+const ASSOCIATION_SEARCH_MS = 20_000;
+
 /** The paired Device is kept as JSON under this key of the settings table, so that the app finds it again. */
 const PAIRED_DEVICE_KEY = 'pairedDevice';
 
+/** The paired Device as the database keeps it, with whether the user declined its association with the app. */
+interface KeptDevice {
+  readonly paired: PairedDevice;
+  readonly associationDeclined: boolean;
+}
+
 /** The paired Device as the database keeps it, or null if the value is not one. */
-function pairedDeviceFrom(json: string): PairedDevice | null {
+function keptDeviceFrom(json: string): KeptDevice | null {
   const value: unknown = JSON.parse(json);
   if (typeof value !== 'object' || value === null) return null;
-  const { id, name } = value as Record<string, unknown>;
+  const { id, name, associationDeclined } = value as Record<string, unknown>;
   if (typeof id !== 'string' || (typeof name !== 'string' && name !== null)) return null;
-  return { id, name };
+  return { paired: { id, name }, associationDeclined: associationDeclined === true };
 }
 
 /** Whether the user can look for a Device now: Bluetooth is allowed and on, and no Device is connected. */
@@ -49,7 +61,7 @@ export function canFindDevice(state: DeviceState): boolean {
  * `onConnected` runs each time the Device connects; the function it returns runs when the Device disconnects.
  */
 export function createDeviceController(
-  { deviceLink: link, timers, logger, database }: EnginePorts,
+  { deviceLink: link, deviceAssociation: association, devicePresence, timers, logger, database }: EnginePorts,
   store: Store<DeviceState>,
   onConnected: (connection: LinkConnection) => Unsubscribe,
 ) {
@@ -64,8 +76,15 @@ export function createDeviceController(
   const heardDevices = new Set<string>();
   /** The connection to the paired Device that the phone's Bluetooth waits to make; null while it does not wait. */
   let waiting: PendingConnection | null = null;
+  /** The connection to the paired Device; null while it is not connected. */
+  let connected: LinkConnection | null = null;
   /** Stops what `onConnected` started; null while the Device is not connected. */
   let disconnected: Unsubscribe | null = null;
+  /**
+   * Whether Android's association dialog looks for the Device paired before: it finds the Device only while the Device
+   * advertises, which it stops doing while connected, so the app does not connect to it meanwhile.
+   */
+  let associating = false;
 
   function set(change: Partial<DeviceState>) {
     store.update((state) => ({ ...state, ...change }));
@@ -73,6 +92,7 @@ export function createDeviceController(
 
   /** Follows the Device just connected: its audio goes to `onConnected`, its battery level to the state. */
   async function onLinkMade(connection: LinkConnection) {
+    connected = connection;
     logger.write({ level: 'info', event: 'device.connected' });
     set({ connection: 'connected', problem: null });
     disconnected = onConnected(connection);
@@ -86,11 +106,27 @@ export function createDeviceController(
   }
 
   function onLinkLost() {
+    linkEnded();
+    reconnect();
+  }
+
+  /** Stops following the Device, which is no longer connected. */
+  function linkEnded() {
+    connected = null;
     logger.write({ level: 'info', event: 'device.disconnected' });
     set({ connection: 'disconnected', batteryLevel: null });
     disconnected?.();
     disconnected = null;
-    reconnect();
+  }
+
+  /** Ends the connection to the paired Device, or the wait for it, so that the Device advertises again. */
+  function letDeviceGo() {
+    stopLookout();
+    waiting?.cancel();
+    waiting = null;
+    if (!connected) return;
+    connected.close();
+    linkEnded();
   }
 
   /**
@@ -100,7 +136,7 @@ export function createDeviceController(
    */
   function reconnect() {
     const { paired, connection, bluetoothAccess, bluetooth } = store.get();
-    if (!paired || connection !== 'disconnected' || waiting || lookout) return;
+    if (!paired || connection !== 'disconnected' || waiting || lookout || associating) return;
     if (bluetoothAccess !== 'granted' || bluetooth !== 'on') return;
     if (heardDevices.has(paired.id)) waitForDevice(paired.id);
     // The app runs one scan at a time: the lookout waits for the end of the user's search.
@@ -196,12 +232,50 @@ export function createDeviceController(
     reconnect();
   }
 
-  /** Keeps the paired Device for the next start; if the database fails, the pairing lasts until the app stops. */
-  async function remember(paired: PairedDevice) {
+  /**
+   * Where the association with the app of the paired Device with this id stands, as Android and the user decided. Not
+   * offered when Android cannot tell: the app goes on without it.
+   */
+  async function associationOf(id: string, declined: boolean): Promise<AssociationState> {
+    try {
+      if (!association.available()) return 'notOffered';
+      if (await association.isAssociated(id)) return 'associated';
+    } catch (error) {
+      logger.write({ level: 'warn', event: 'device.associationReadFailed', details: { reason: reasonOf(error) } });
+      return 'notOffered';
+    }
+    return declined ? 'declined' : 'offered';
+  }
+
+  /** Shows Android's dialog to associate the Device with this id with the app, and logs how it ended. */
+  async function askAssociation(id: string) {
+    set({ association: 'associating' });
+    let outcome: AssociationOutcome;
+    try {
+      outcome = await association.associate(id);
+    } catch (error) {
+      logger.write({ level: 'warn', event: 'device.associationFailed', details: { reason: reasonOf(error) } });
+      set({ association: 'offered' });
+      return;
+    }
+    logger.write({ level: 'info', event: 'device.association', details: { outcome } });
+    if (outcome !== 'associated') {
+      set({ association: 'offered' });
+      return;
+    }
+    set({ association: 'associated' });
+    await observeDevicePresence({ devicePresence, logger });
+  }
+
+  /**
+   * Keeps the paired Device for the next start, with whether the user declined its association; if the database fails,
+   * they last until the app stops.
+   */
+  async function remember(paired: PairedDevice, associationDeclined = false) {
     try {
       await database.run('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [
         PAIRED_DEVICE_KEY,
-        JSON.stringify(paired),
+        JSON.stringify({ ...paired, associationDeclined }),
       ]);
     } catch (error) {
       logger.write({ level: 'error', event: 'device.rememberFailed', details: { reason: reasonOf(error) } });
@@ -214,8 +288,8 @@ export function createDeviceController(
       const [saved] = await database.all<{ value: string }>('SELECT value FROM settings WHERE key = ?', [
         PAIRED_DEVICE_KEY,
       ]);
-      const paired = saved ? pairedDeviceFrom(saved.value) : null;
-      if (paired) set({ paired });
+      const kept = saved ? keptDeviceFrom(saved.value) : null;
+      if (kept) set({ paired: kept.paired, association: await associationOf(kept.paired.id, kept.associationDeclined) });
       link.watchStatus((bluetooth) => {
         set({ bluetooth });
         if (bluetooth !== 'on') {
@@ -255,8 +329,13 @@ export function createDeviceController(
       waiting = null;
       const name = store.get().nearby.find((device) => device.id === id)?.name ?? null;
       // The Devices found are no longer an offer: the user has chosen, and the chosen one stops advertising.
-      set({ paired: { id, name }, nearby: [], connection: 'connecting', problem: null });
+      set({ paired: { id, name }, nearby: [], connection: 'connecting', problem: null, association: 'notOffered' });
       await remember({ id, name });
+      // Before connecting, while the Device advertises: Android's dialog looks for it among the Devices that do. The
+      // pairing goes on whatever the user answers.
+      const state = await associationOf(id, false);
+      if (state === 'offered') await askAssociation(id);
+      else set({ association: state });
       let connection: LinkConnection;
       try {
         connection = await link.connect(id, onLinkLost);
@@ -268,6 +347,33 @@ export function createDeviceController(
         return;
       }
       await onLinkMade(connection);
+    },
+
+    /** Asks Android to associate the paired Device with the app; the Device disconnects while Android looks for it. */
+    async associate() {
+      const { paired, association: state, connection } = store.get();
+      // During the pairing's connection, the app could not let the Device go.
+      if (!paired || state !== 'offered' || connection === 'connecting') return;
+      associating = true;
+      letDeviceGo();
+      // Past its search, the dialog has found the Device or never will: the user may take their time to answer.
+      const endHold = () => {
+        if (!associating) return;
+        associating = false;
+        reconnect();
+      };
+      const cancelHoldTimeout = timers.after(ASSOCIATION_SEARCH_MS, endHold);
+      await askAssociation(paired.id);
+      cancelHoldTimeout();
+      endHold();
+    },
+
+    /** The user chose « Not now »: the app no longer offers to associate the paired Device, after a restart too. */
+    async declineAssociation() {
+      const { paired, association: state } = store.get();
+      if (!paired || state !== 'offered') return;
+      set({ association: 'declined' });
+      await remember(paired, true);
     },
   };
 }

@@ -1,6 +1,8 @@
 package io.github.mmaudet.omilinto.background
 
 import android.content.Context
+import android.os.Build
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -28,7 +30,8 @@ class NotificationContentRecord : Record {
 /**
  * What the engine needs from Android to go on while the app is closed: the foreground service that shows the
  * Capture state, with its button to Pause or resume, notifications, timers that run with the screen off, what
- * Android recorded each time it ended the app's process, and what it reports of the Device's presence.
+ * Android recorded each time it ended the app's process, the Device's association with the app, and what Android
+ * reports of the Device's presence.
  */
 class BackgroundModule : Module() {
   private var timers: WakefulTimers? = null
@@ -67,6 +70,16 @@ class BackgroundModule : Module() {
 
     // On the JavaScript thread, so that JavaScript gets the reports in the order Android made them.
     Function("takeDevicePresence") { DevicePresence.take(context()) }
+
+    Function("deviceAssociationAvailable") { DeviceAssociation.available(context()) }
+
+    AsyncFunction("isDeviceAssociated") { address: String -> DeviceAssociation.isAssociated(context(), address) }
+
+    AsyncFunction("associateDevice") { address: String, promise: Promise ->
+      val activity = appContext.currentActivity ?: throw Exceptions.MissingActivity()
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) throw UnsupportedOperationException("Before Android 16")
+      DeviceAssociation.associate(activity, address, promise)
+    }
 
     OnDestroy {
       timers?.close()

@@ -130,6 +130,12 @@ const en = {
     notificationsExplanation:
       'A persistent notification shows whether the app is capturing, even while it is closed, and others tell you when the Device battery runs low or when the Device lost audio. Android will now ask you to allow notifications.',
     notificationsBlocked: 'Notifications are blocked. Allow them for this app in the phone settings.',
+    associationTitle: 'Let Android restart Capture',
+    associationExplanation:
+      'If the app stops, Android can start it again as soon as your Device comes back in range, and Capture resumes. Android will now look for the Device: it disconnects for a few seconds and keeps what it hears meanwhile.',
+    associationContinue: 'Continue',
+    associationSearching: 'Android is looking for your Device…',
+    associationNotNow: 'Not now',
     problem: {
       scanFailed: 'The search could not start. Try again in a moment.',
       noDeviceFound:
@@ -307,6 +313,12 @@ const fr: Strings = {
       'L’application indique dans une notification permanente si la capture est en cours, même quand elle est fermée, et vous prévient quand la batterie de l’appareil est faible ou quand l’appareil a perdu de l’audio. Android va vous demander d’autoriser les notifications.',
     notificationsBlocked:
       'Les notifications sont bloquées. Autorisez-les pour cette application dans les paramètres du téléphone.',
+    associationTitle: 'Laisser Android relancer la capture',
+    associationExplanation:
+      'Si l’application s’arrête, Android peut la relancer dès que votre appareil revient à portée, et la capture reprend. Android va chercher l’appareil : il se déconnecte quelques secondes et garde ce qu’il entend pendant ce temps.',
+    associationContinue: 'Continuer',
+    associationSearching: 'Android cherche votre appareil…',
+    associationNotNow: 'Pas maintenant',
     problem: {
       scanFailed: 'La recherche n’a pas pu démarrer. Réessayez dans un instant.',
       noDeviceFound:

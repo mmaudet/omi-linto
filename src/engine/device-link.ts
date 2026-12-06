@@ -66,4 +66,6 @@ export interface LinkConnection {
   subscribe(service: string, characteristic: string, onValue: (value: Uint8Array) => void): Unsubscribe;
   /** Writes the value and waits for the peripheral to acknowledge it. */
   write(service: string, characteristic: string, value: Uint8Array): Promise<void>;
+  /** Ends the connection from the phone's side; `onDisconnected` does not run. */
+  close(): void;
 }

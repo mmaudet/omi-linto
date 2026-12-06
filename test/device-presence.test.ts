@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import { FakeAppExits } from './fakes/fake-app-exits';
+import { FakeDeviceAssociation } from './fakes/fake-device-association';
 import { FakeDevicePresence } from './fakes/fake-device-presence';
 import { createTestEngine, scanAndPair } from './harness';
 
 /** Android found the Device nearby while the app's process was dead, as when the owner brings it back in range. */
 const BACK_IN_RANGE = { at: Date.parse('2026-12-06T13:40:05.000Z'), change: 'appeared' } as const;
+
+/** The address of a Device that the owner associated with the app by hand. */
+const OWNER_DEVICE_ID = 'D4:7A:31:52:0C:9E';
 
 describe('Presence of the Device', () => {
   it('logs, as the app starts, each change of the Device’s presence that Android reported while the app was not running', async () => {
@@ -60,12 +64,14 @@ describe('Presence of the Device', () => {
     });
   });
 
-  it('asks Android, as the app starts, to report the Device’s presence', async () => {
+  it('asks Android, as the app starts, to report the presence of the Device associated with the app', async () => {
+    const deviceAssociation = new FakeDeviceAssociation();
+    deviceAssociation.associateWithAdb(OWNER_DEVICE_ID);
     const devicePresence = new FakeDevicePresence();
 
-    await createTestEngine({ devicePresence });
+    await createTestEngine({ deviceAssociation, devicePresence });
 
-    expect(devicePresence.observing).toBe(true);
+    expect(devicePresence.observedDevices).toEqual([OWNER_DEVICE_ID]);
   });
 
   it('starts all the same, and reconnects to the Device, when Android cannot report the Device’s presence', async () => {

@@ -1,4 +1,5 @@
 import type { DevicePresence, PresenceReport } from '../../src/engine';
+import type { FakeDeviceAssociation } from './fake-device-association';
 
 /**
  * What Android reports of the presence of the Device associated with the app. It keeps the reports it makes while the
@@ -8,15 +9,25 @@ export class FakeDevicePresence implements DevicePresence {
   private kept: PresenceReport[] = [];
   private listener: ((report: PresenceReport) => void) | null = null;
   private observeWillFail = false;
-  /** Whether the app has asked Android to report the Device's presence; Android goes on doing so across restarts. */
-  observing = false;
+  private association: FakeDeviceAssociation | null = null;
+  private readonly observed = new Set<string>();
+
+  /** Android observes the Devices associated with the app there. */
+  useAssociation(association: FakeDeviceAssociation): void {
+    this.association = association;
+  }
+
+  /** The Devices whose presence the app asked Android to report; Android goes on doing so across restarts. */
+  get observedDevices(): readonly string[] {
+    return [...this.observed];
+  }
 
   async observe(): Promise<void> {
     if (this.observeWillFail) {
       this.observeWillFail = false;
       throw new Error('The companion device service could not be reached');
     }
-    this.observing = true;
+    for (const id of this.association?.associatedIds ?? []) this.observed.add(id);
   }
 
   onReport(listener: (report: PresenceReport) => void): () => void {
