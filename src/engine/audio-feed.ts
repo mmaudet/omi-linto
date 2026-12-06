@@ -1,5 +1,6 @@
 import type { Conversations } from './conversations';
 import { SAMPLE_RATE } from './opus';
+import { pauseBetween, type PausePeriod } from './pause';
 import { createSpeechDetector, type VoiceActivity } from './voice-activity';
 
 const SAMPLES_PER_MS = SAMPLE_RATE / 1000;
@@ -36,6 +37,15 @@ export function createAudioFeed(conversations: Conversations, voiceActivity: Voi
     if (!anchor) throw new Error('The audio is not dated');
     for (const later of anchors) if (later.sample <= sample) anchor = later;
     return anchor.time + (sample - anchor.sample) / SAMPLES_PER_MS;
+  }
+
+  /**
+   * The audio stops here, where a Pause began, which counts as silence: speech cut off ends there, and the audio after
+   * does not follow it, so the detector starts over.
+   */
+  async function stopForPause() {
+    detector.reset();
+    await conversations.audioEnded();
   }
 
   return {
@@ -86,9 +96,14 @@ export function createAudioFeed(conversations: Conversations, voiceActivity: Voi
       detector.restart();
     },
 
-    /** The audio stops here, and the audio after does not follow it, as after a Pause: the detector starts over. */
-    stop() {
-      detector.reset();
+    stopForPause,
+
+    /**
+     * Before audio that starts at `next`: if one of `pauses` began since the audio handed over so far ended, the audio
+     * stopped there.
+     */
+    async stopAtPause(next: number, pauses: readonly PausePeriod[]) {
+      if (anchors.length > 0 && pauseBetween(pauses, timeOf(fed), next)) await stopForPause();
     },
   };
 }

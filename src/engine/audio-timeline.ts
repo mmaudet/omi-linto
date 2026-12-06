@@ -7,7 +7,7 @@ import type { EnginePorts } from './engine';
 import { reasonOf } from './errors';
 import type { HeldAudio, HeldFrame } from './held-audio';
 import { SAMPLE_RATE, type OpusDecoder } from './opus';
-import { pauseBetween, type Pause } from './pause';
+import type { Pause } from './pause';
 import { createQueue } from './queue';
 import type { RetrievedAudio } from './retrieved-audio';
 import type { TimelineTime } from './timeline-time';
@@ -97,12 +97,6 @@ export function createAudioTimeline(
       await conversations.audioEnded();
     }
 
-    /** The audio handed over stopped where a Pause began: speech cut off ends there, and the audio after starts over. */
-    async function stopForPause() {
-      feed.stop();
-      await conversations.audioEnded();
-    }
-
     /**
      * Hands over frames from `from` that end together at `end`: a record's, or a frame held. `approximate` says that
      * `end` is an estimate.
@@ -124,7 +118,7 @@ export function createAudioTimeline(
       if (samples === 0) return;
       const start = end - (samples * 1000) / SAMPLE_RATE;
       // The Pauses as they stand now: the user may have Paused since the catch-up started.
-      if (feed.dated && pauseBetween(pause.periods(), feed.endAfter(0), start)) await stopForPause();
+      await feed.stopAtPause(start, pause.periods());
       if (from === source) {
         feed.keepTime(end, samples);
       } else {

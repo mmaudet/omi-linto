@@ -6,7 +6,7 @@ import type { EnginePorts } from './engine';
 import { reasonOf } from './errors';
 import { FRAME_MS, readStorageRecords, type StorageRecord } from './omi';
 import { SAMPLE_RATE, type OpusDecoder } from './opus';
-import { inPause, pauseBetween, type Pause } from './pause';
+import { inPause, type Pause } from './pause';
 import type { Conversation } from './state';
 import { createStore } from './store';
 import { createTimelineTime } from './timeline-time';
@@ -201,11 +201,7 @@ export function createRetrievedAudio(
       }
       const samples = frames.reduce((count, frame) => count + frame.samples.length, 0);
       if (samples === 0) return;
-      // The audio stopped where a Pause began: speech cut off ends there, and the audio after starts over.
-      if (feed.dated && pauseBetween(pause.periods(), feed.endAfter(0), record.end - (samples * 1000) / SAMPLE_RATE)) {
-        feed.stop();
-        await cutter.audioEnded();
-      }
+      await feed.stopAtPause(record.end - (samples * 1000) / SAMPLE_RATE, pause.periods());
       feed.keepTime(record.end, samples);
       for (const frame of frames) {
         await splitAtCallsUntil(feed.endAfter(0));

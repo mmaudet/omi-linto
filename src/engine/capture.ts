@@ -137,8 +137,7 @@ export function createCapture(
         enqueue(async () => {
           stopped = true;
           if (time.holding || !feed.dated) return;
-          feed.stop();
-          await conversations.audioEnded();
+          await feed.stopForPause();
         }).catch(countFailure);
       });
       return () => {
