@@ -172,6 +172,23 @@ describe('Pause', () => {
     expect(device.micGain).toBe(0);
   });
 
+  it("turns the Device's microphone down at the next connection when the user Pauses while it is away", async () => {
+    const { engine, bluetooth, catchUp } = await createTestEngine();
+    const device = bluetooth.addDevice({ micGain: 4 });
+    await scanAndPair(engine, device);
+    device.goOutOfRange();
+    await catchUp();
+
+    await engine.commands.pause();
+    device.comeBackInRange();
+    await catchUp();
+    const gainThen = device.micGain;
+    await engine.commands.resume();
+
+    expect(gainThen).toBe(0);
+    expect(device.micGain).toBe(4);
+  });
+
   it('stays Paused when the app starts again, and gives the Device back the gain it had once the user resumes', async () => {
     const before = await createTestEngine();
     const device = before.bluetooth.addDevice({ micGain: 4 });
