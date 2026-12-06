@@ -2,7 +2,7 @@ import type { AppExit } from './app-exits';
 import type { EnginePorts } from './engine';
 
 /** Android's names for why a process ended, by their codes: the REASON_ constants of ApplicationExitInfo. */
-const REASONS = [
+const REASON_NAMES = [
   'UNKNOWN',
   'EXIT_SELF',
   'SIGNALED',
@@ -29,7 +29,7 @@ function logExit({ logger }: Pick<EnginePorts, 'logger'>, exit: AppExit) {
     details: {
       exitedAt: new Date(exit.at).toISOString(),
       // A code that a later Android version adds keeps its number.
-      reason: REASONS[exit.reason] ?? String(exit.reason),
+      reason: REASON_NAMES[exit.reason] ?? String(exit.reason),
       status: exit.status,
       importance: exit.importance,
       pssKb: exit.pssKb,
