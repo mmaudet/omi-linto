@@ -1,3 +1,4 @@
+import type { AppExits } from './app-exits';
 import { createAudioTimeline } from './audio-timeline';
 import { keepCaptureRunning } from './background';
 import type { BackgroundRuntime } from './background-runtime';
@@ -13,6 +14,7 @@ import { createDeviceController, initialDeviceState } from './device';
 import { followDeviceButton } from './device-button';
 import type { DeviceLink } from './device-link';
 import { reasonOf } from './errors';
+import { logAppExits } from './exit-log';
 import type { Files } from './files';
 import { createHeldAudio } from './held-audio';
 import type { Http } from './http';
@@ -50,6 +52,7 @@ export interface EnginePorts {
   readonly secureStorage: SecureStorage;
   readonly connectivity: Connectivity;
   readonly http: Http;
+  readonly appExits: AppExits;
 }
 
 export interface EngineCommands {
@@ -214,6 +217,10 @@ export function createEngine(ports: EnginePorts): Engine {
       // Capture goes on without transcription, should it fail to start.
       await transcription.start().catch((error: unknown) => {
         ports.logger.write({ level: 'error', event: 'transcription.startFailed', details: { reason: reasonOf(error) } });
+      });
+      // Why the app's process ended before: Android tells it, and the log keeps it.
+      await logAppExits(ports).catch((error: unknown) => {
+        ports.logger.write({ level: 'warn', event: 'app.exitsReadFailed', details: { reason: reasonOf(error) } });
       });
     },
     getState: store.get,

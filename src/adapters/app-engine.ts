@@ -3,6 +3,7 @@ import { BleManager } from 'react-native-ble-plx';
 
 import { createEngine, reasonOf, type Engine } from '@/engine';
 
+import { androidAppExits } from './android-app-exits';
 import { androidCallEvents } from './android-call-events';
 import { androidNotifications } from './android-notifications';
 import { libopusDecoder, onnxVoiceActivity } from './audio-module';
@@ -46,6 +47,7 @@ export function appEngine(): Engine {
       secureStorage: expoSecureStorage,
       connectivity: expoConnectivity,
       http: createXhrHttp(files),
+      appExits: androidAppExits,
     });
     created.start().catch((error: unknown) => {
       logger.write({ level: 'error', event: 'engine.startFailed', details: { reason: reasonOf(error) } });

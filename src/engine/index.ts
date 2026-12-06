@@ -5,6 +5,7 @@ export { SILENCE_DURATIONS } from './settings';
 export type { SilenceDuration } from './settings';
 export type { Engine, EngineCommands, EnginePorts } from './engine';
 export type { Advertisement, DeviceLink, LinkConnection, PendingConnection, Unsubscribe } from './device-link';
+export type { AppExit, AppExits } from './app-exits';
 export type { BackgroundRuntime, CaptureState } from './background-runtime';
 export type { CallEvent, CallEvents } from './call-events';
 export type { Connectivity } from './connectivity';

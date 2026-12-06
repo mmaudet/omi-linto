@@ -8,6 +8,7 @@ import { createOnnxVoiceActivity } from './adapters/onnx-voice-activity';
 import { PendingWork } from './adapters/pending-work';
 import { createWasmOpusDecoder } from './adapters/wasm-opus-decoder';
 import { FRAME_MS, type OpusFrames } from './fakes/audio';
+import { FakeAppExits } from './fakes/fake-app-exits';
 import { FakeBackgroundRuntime } from './fakes/fake-background-runtime';
 import { FakeBluetooth } from './fakes/fake-bluetooth';
 import { FakeConnectivity } from './fakes/fake-connectivity';
@@ -45,6 +46,8 @@ export interface TestEngineOptions {
   readonly secureStorage?: FakeSecureStorage;
   /** Whether the phone reaches the internet, to start the app again on the same phone. */
   readonly connectivity?: FakeConnectivity;
+  /** The ends of the app's process that Android recorded, to start the app again on the same phone. */
+  readonly appExits?: FakeAppExits;
   /** When the engine starts, in milliseconds since the Unix epoch. */
   readonly startAt?: number;
 }
@@ -72,6 +75,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
   telephony.useClock(timers);
   const secureStorage = options.secureStorage ?? new FakeSecureStorage();
   const connectivity = options.connectivity ?? new FakeConnectivity();
+  const appExits = options.appExits ?? new FakeAppExits();
   const decoder = new StallableDecoder(await createWasmOpusDecoder());
   const engine = createEngine({
     deviceLink: bluetooth,
@@ -89,6 +93,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
     secureStorage,
     connectivity,
     http: new NodeHttp(files, work, options.linTo?.origin ?? null),
+    appExits,
   });
   await engine.start();
 
@@ -144,6 +149,7 @@ export async function createTestEngine(options: TestEngineOptions = {}): Promise
       telephony,
       secureStorage,
       connectivity,
+      appExits,
       startAt: timers.now(),
     });
   }

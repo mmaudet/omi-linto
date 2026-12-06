@@ -1,5 +1,6 @@
 package io.github.mmaudet.omilinto.background
 
+import android.app.ActivityManager
 import android.content.Context
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -27,7 +28,8 @@ class NotificationContentRecord : Record {
 
 /**
  * What the engine needs from Android to go on while the app is closed: the foreground service that shows the
- * Capture state, with its button to Pause or resume, notifications, and timers that run with the screen off.
+ * Capture state, with its button to Pause or resume, notifications, timers that run with the screen off, and what
+ * Android recorded each time it ended the app's process.
  */
 class BackgroundModule : Module() {
   private var timers: WakefulTimers? = null
@@ -56,6 +58,8 @@ class BackgroundModule : Module() {
 
     Function("cancel") { id: Int -> timers?.cancel(id) }
 
+    AsyncFunction("recordedExits") { recordedExits(context()) }
+
     OnDestroy {
       timers?.close()
       timers = null
@@ -65,6 +69,25 @@ class BackgroundModule : Module() {
   }
 
   private fun context(): Context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+
+  /**
+   * The ends of the app's process that Android recorded, the most recent first, as JavaScript reads them. The
+   * longs go as doubles, which hold them exactly.
+   */
+  private fun recordedExits(context: Context) =
+    context.getSystemService(ActivityManager::class.java)
+      .getHistoricalProcessExitReasons(context.packageName, 0, 0)
+      .map { exit ->
+        mapOf(
+          "at" to exit.timestamp.toDouble(),
+          "reason" to exit.reason,
+          "status" to exit.status,
+          "importance" to exit.importance,
+          "pssKb" to exit.pss.toDouble(),
+          "rssKb" to exit.rss.toDouble(),
+          "description" to exit.description,
+        )
+      }
 
   @Synchronized
   private fun timers(): WakefulTimers =
