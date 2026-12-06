@@ -74,6 +74,8 @@ internal object DeviceAssociation {
         override fun onFailure(errorCode: Int, error: CharSequence?) {
           when (errorCode) {
             CompanionDeviceManager.RESULT_USER_REJECTED -> end("refused")
+            // After 20 s of search, as AOSP's main branch has it. Android 16.0's dialog does not give up by itself: the
+            // user closes it, which it reports as a refusal.
             CompanionDeviceManager.RESULT_DISCOVERY_TIMEOUT -> end("notFound")
             CompanionDeviceManager.RESULT_CANCELED -> end("cancelled")
             else -> fail("Android could not associate the Device (result $errorCode): $error")

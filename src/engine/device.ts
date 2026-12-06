@@ -25,7 +25,10 @@ const SCAN_DURATION_MS = 30_000;
 /** After the phone failed to look for the paired Device or to connect to it, the app tries again this much later. */
 const RETRY_DELAY_MS = 10_000;
 
-/** Android's association dialog looks for the Device this long at most, then gives up. */
+/**
+ * Android's association dialog looks for the Device this long, then gives up, as AOSP's main branch has it. Android
+ * 16.0's looks for 3 minutes, then waits for the user to close it, which Android reports as a refusal.
+ */
 const ASSOCIATION_SEARCH_MS = 20_000;
 
 /** The paired Device is kept as JSON under this key of the settings table, so that the app finds it again. */
@@ -247,6 +250,13 @@ export function createDeviceController(
     return declined ? 'declined' : 'offered';
   }
 
+  /** Shows where the association of the kept Device stands once Android tells, unless the user paired a Device since. */
+  async function showAssociationOf({ paired, associationDeclined }: KeptDevice) {
+    const state = await associationOf(paired.id, associationDeclined);
+    const now = store.get();
+    if (now.paired?.id === paired.id && now.association === 'notOffered') set({ association: state });
+  }
+
   /** Shows Android's dialog to associate the Device with this id with the app, and logs how it ended. */
   async function askAssociation(id: string) {
     set({ association: 'associating' });
@@ -289,7 +299,11 @@ export function createDeviceController(
         PAIRED_DEVICE_KEY,
       ]);
       const kept = saved ? keptDeviceFrom(saved.value) : null;
-      if (kept) set({ paired: kept.paired, association: await associationOf(kept.paired.id, kept.associationDeclined) });
+      if (kept) {
+        set({ paired: kept.paired });
+        // The phone connects to the Device without waiting for Android to tell whether it is associated.
+        void showAssociationOf(kept);
+      }
       link.watchStatus((bluetooth) => {
         set({ bluetooth });
         if (bluetooth !== 'on') {
@@ -356,7 +370,8 @@ export function createDeviceController(
       if (!paired || state !== 'offered' || connection === 'connecting') return;
       associating = true;
       letDeviceGo();
-      // Past its search, the dialog has found the Device or never will: the user may take their time to answer.
+      // Past its search, the dialog has found the Device, or will not once the phone connects to it: the user may take
+      // their time to answer.
       const endHold = () => {
         if (!associating) return;
         associating = false;

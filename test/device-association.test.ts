@@ -193,6 +193,22 @@ describe('Association of the Device with the app', () => {
     });
   });
 
+  it('does not keep the app from connecting to the Device while Android takes its time to tell whether it is associated', async () => {
+    const deviceAssociation = new FakeDeviceAssociation();
+    const before = await createTestEngine({ deviceAssociation });
+    await scanAndPair(before.engine, before.bluetooth.addDevice());
+    deviceAssociation.holdNextRead();
+
+    const { engine } = await before.restart();
+    await settle();
+    const whileAndroidTakesItsTime = engine.getState().device;
+    deviceAssociation.answerHeldRead();
+    await settle();
+
+    expect(whileAndroidTakesItsTime).toMatchObject({ connection: 'connected', association: 'notOffered' });
+    expect(engine.getState().device).toMatchObject({ connection: 'connected', association: 'associated' });
+  });
+
   it('offers it again when Android cannot show its dialog, logs why, and connects again', async () => {
     const { engine, deviceAssociation, logs } = await pairedBefore();
     deviceAssociation.failNextDialog();

@@ -16,6 +16,9 @@ export class FakeDeviceAssociation implements DeviceAssociation {
   private keepsNextDialogOpen = false;
   private dialogWillFail = false;
   private readWillFail = false;
+  private holdsNextRead = false;
+  /** Lets the read held answer; null while none is. */
+  private releaseRead: (() => void) | null = null;
   /** Ends the dialog kept open with the user's answer; null while none is. */
   private answerDialog: ((choice: DialogChoice) => void) | null = null;
   /** Whether the phone runs Android 16 or later; the earlier versions of the app could not associate a Device either. */
@@ -36,6 +39,12 @@ export class FakeDeviceAssociation implements DeviceAssociation {
 
   async isAssociated(deviceId: string): Promise<boolean> {
     await Promise.resolve();
+    if (this.holdsNextRead) {
+      this.holdsNextRead = false;
+      await new Promise<void>((resolve) => {
+        this.releaseRead = resolve;
+      });
+    }
     if (this.readWillFail) {
       this.readWillFail = false;
       throw new Error('The companion device service could not be reached');
@@ -78,6 +87,18 @@ export class FakeDeviceAssociation implements DeviceAssociation {
   /** Android cannot tell, the next time the app asks, whether a Device is associated. */
   failNextRead(): void {
     this.readWillFail = true;
+  }
+
+  /** Android takes its time to tell, the next time the app asks, whether a Device is associated: until `answerHeldRead`. */
+  holdNextRead(): void {
+    this.holdsNextRead = true;
+  }
+
+  /** Android tells, at last, whether the Device is associated. */
+  answerHeldRead(): void {
+    if (!this.releaseRead) throw new Error('No read is held');
+    this.releaseRead();
+    this.releaseRead = null;
   }
 
   /** Android cannot show the next dialog. */
