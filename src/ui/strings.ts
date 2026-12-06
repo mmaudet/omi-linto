@@ -150,18 +150,14 @@ const en = {
     deviceButton:
       'A double tap on the Device’s button also Pauses or resumes. A single tap closes the Conversation in progress.',
   },
-  /** The persistent notification of the service that keeps Capture going while the app is closed. */
+  /**
+   * The persistent notification of the service that keeps Capture going while the app is closed. During a Pause, it
+   * says what the Pause card says, with the same button.
+   */
   capture: {
     channel: 'Capture',
     connected: { title: 'Capturing', text: 'The Device is connected.' },
     disconnected: { title: 'Device disconnected', text: 'Capture resumes as soon as the Device is back.' },
-    paused: { title: 'Paused', text: 'The phone keeps nothing. The Device’s microphone is turned down, not off.' },
-    pausedMicNotTurnedDown: {
-      title: 'Paused',
-      text: 'The phone keeps nothing. The Device’s microphone could not be turned down.',
-    },
-    pause: 'Pause',
-    resume: 'Resume',
   },
   notices: {
     channel: 'Device alerts',
@@ -334,13 +330,6 @@ const fr: Strings = {
     channel: 'Capture',
     connected: { title: 'Capture en cours', text: 'L’appareil est connecté.' },
     disconnected: { title: 'Appareil déconnecté', text: 'La capture reprendra dès le retour de l’appareil.' },
-    paused: { title: 'En pause', text: 'Le téléphone ne garde rien. Le micro de l’appareil est baissé, pas coupé.' },
-    pausedMicNotTurnedDown: {
-      title: 'En pause',
-      text: 'Le téléphone ne garde rien. Le micro de l’appareil n’a pas pu être baissé.',
-    },
-    pause: 'Pause',
-    resume: 'Reprendre',
   },
   notices: {
     channel: 'Alertes de l’appareil',
