@@ -42,7 +42,10 @@ declare class OmiLintoBackground extends NativeModule<BackgroundEvents> {
 
 const native = requireNativeModule<OmiLintoBackground>('OmiLintoBackground');
 
-/** Starts the foreground service that keeps Capture going while the app is closed, or updates its notification. */
+/**
+ * Starts the foreground service that keeps Capture going while the app is closed, or updates its notification. The
+ * service keeps `content` and shows it again when Android starts it again after ending the app's process.
+ */
 export function keepRunning(content: CaptureContent): void {
   native.keepRunning(content);
 }
