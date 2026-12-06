@@ -39,6 +39,20 @@ describe('Exits of the app', () => {
     });
   });
 
+  it('logs the exits since the last start in the order they happened', async () => {
+    const appExits = new FakeAppExits();
+    appExits.record(NIGHT_KILL);
+    appExits.record({ ...NIGHT_KILL, at: Date.parse('2026-12-06T01:40:52.000Z') });
+
+    const { logs } = await createTestEngine({ appExits });
+
+    const logged = logs.entries.filter((entry) => entry.event === 'app.exited');
+    expect(logged.map((entry) => entry.details?.exitedAt)).toEqual([
+      '2026-12-05T22:06:11.000Z',
+      '2026-12-06T01:40:52.000Z',
+    ]);
+  });
+
   it('opens the log of a start with the exits, before the Device reconnects', async () => {
     const appExits = new FakeAppExits();
     const before = await createTestEngine({ appExits });
