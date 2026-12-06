@@ -23,7 +23,8 @@ let engine: Engine | null = null;
 
 /**
  * The app's one engine, built with the phone's adapters and started; the test harness builds the same engine
- * with fakes. One instance for the app's whole life, since react-native-ble-plx allows a single BleManager.
+ * with fakes. One instance for the app's whole life, since react-native-ble-plx allows a single BleManager. The app's
+ * entry starts it as the JavaScript loads, with or without a screen, and the screens show that same engine.
  */
 export function appEngine(): Engine {
   if (!engine) {

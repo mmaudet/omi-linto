@@ -13,3 +13,8 @@ android {
     versionName '0.1.0'
   }
 }
+
+dependencies {
+  // The Capture service starts React Native when Android starts it again after ending the app's process.
+  implementation 'com.facebook.react:react-android'
+}
