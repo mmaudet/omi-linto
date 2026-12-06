@@ -149,7 +149,7 @@ export function createEngine(ports: EnginePorts): Engine {
     settled: audioTimeline.retrievalSettled,
   });
   const device = createDeviceController(ports, slice(store, 'device'), (connection) => {
-    const stopPause = pause.start(connection);
+    pause.connected(connection);
     const stopButton = followDeviceButton(ports, connection, pause, closeConversation);
     const stopCapture = capture.start(connection, audioTimeline.connected());
     const stopRetrieval = retrieval.start(connection);
@@ -158,7 +158,7 @@ export function createEngine(ports: EnginePorts): Engine {
       audioTimeline.disconnected();
       stopCapture();
       stopButton();
-      stopPause();
+      pause.disconnected(connection);
     };
   });
   const transcription = createTranscription(ports, slice(store, 'transcription'), slice(store, 'conversations'));

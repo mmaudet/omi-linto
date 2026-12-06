@@ -22,7 +22,7 @@ import { createQueue } from './queue';
 export function followDeviceButton(
   { logger }: EnginePorts,
   connection: LinkConnection,
-  pause: Pick<Pause, 'paused' | 'micNotTurnedDown' | 'pause' | 'resume'>,
+  pause: Pick<Pause, 'micNotTurnedDown' | 'toggle'>,
   closeConversation: () => Promise<void>,
 ): Unsubscribe {
   const enqueue = createQueue();
@@ -36,13 +36,9 @@ export function followDeviceButton(
   }
 
   async function doubleTap() {
-    if (pause.paused) {
-      await pause.resume();
-      await vibrate(VIBRATION_100_MS);
-    } else {
-      await pause.pause();
-      if (!pause.micNotTurnedDown) await vibrate(VIBRATION_300_MS);
-    }
+    const paused = await pause.toggle();
+    if (!paused) await vibrate(VIBRATION_100_MS);
+    else if (!pause.micNotTurnedDown) await vibrate(VIBRATION_300_MS);
   }
 
   return connection.subscribe(BUTTON_SERVICE, BUTTON_STATE, (value) => {

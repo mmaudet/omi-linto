@@ -13,7 +13,7 @@ import type { Store } from './store';
 export function keepCaptureRunning(
   { background, logger }: EnginePorts,
   store: Store<EngineState>,
-  pause: Pick<Pause, 'paused' | 'pause' | 'resume'>,
+  pause: Pick<Pause, 'toggle'>,
 ): void {
   let shown: CaptureState | null = null;
   let notificationAccess = store.get().notificationAccess;
@@ -38,7 +38,7 @@ export function keepCaptureRunning(
     });
   });
   background.onPauseButton(() => {
-    (pause.paused ? pause.resume() : pause.pause()).catch((error: unknown) => {
+    pause.toggle().catch((error: unknown) => {
       logger.write({ level: 'error', event: 'pause.failed', details: { reason: reasonOf(error) } });
     });
   });

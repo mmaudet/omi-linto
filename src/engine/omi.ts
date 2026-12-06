@@ -13,7 +13,7 @@ export const BATTERY_SERVICE = '0000180f-0000-1000-8000-00805f9b34fb';
 export const BATTERY_LEVEL = '00002a19-0000-1000-8000-00805f9b34fb';
 
 /**
- * The time sync service (omi/firmware/omi/src/transport.c at the same commit): the phone writes the time to set the
+ * The time sync service (omi/firmware/omi/src/transport.c at 799aa28): the phone writes the time to set the
  * Device's clock, and reads the Device's time, both in seconds since the Unix epoch on 4 bytes, little-endian. The
  * Device reads 0 while its clock is not set. It keeps the time written, and sets its clock to it again each time it
  * starts (rtc.c): a Device that restarts runs behind by the time since the phone last set its clock.
@@ -23,18 +23,20 @@ export const TIME_WRITE = '19b10031-e8f2-537e-4f6c-d104768a1214';
 export const TIME_READ = '19b10032-e8f2-537e-4f6c-d104768a1214';
 
 /**
- * The settings service (transport.c at 3f9c5c7): the microphone's gain, one byte from 0 to 8, which the Device applies
- * at once and keeps through restarts. The firmware has no mute of its own: it calls the lowest level mute (mic.c).
+ * The settings service (BasedHardware/omi at 3f9c5c7, firmware/omi/src/lib/core/transport.c): the microphone's gain,
+ * one byte from 0 to 8, which the Device applies at once and keeps through restarts. The firmware has no mute of its
+ * own: it calls the lowest level mute (firmware/omi/src/mic.c).
  */
 export const SETTINGS_SERVICE = '19b10010-e8f2-537e-4f6c-d104768a1214';
 export const MIC_GAIN = '19b10012-e8f2-537e-4f6c-d104768a1214';
 export const MUTED_MIC_GAIN = 0;
-/** The gain of a Device whose gain was never written (DEFAULT_MIC_GAIN in settings.c). */
+/** The gain of a Device whose gain was never written (DEFAULT_MIC_GAIN in firmware/omi/src/settings.c). */
 export const DEFAULT_MIC_GAIN = 6;
 
 /**
- * The button service (button.c at 3f9c5c7): the Device notifies what the wearer did as two 32-bit integers,
- * little-endian, the event first: 1 for a single tap, 2 for a double tap, then 5 once the button is released.
+ * The button service (firmware/omi/src/lib/core/button.c at 3f9c5c7): the Device notifies what the wearer did as two
+ * 32-bit integers, little-endian, the event first: 1 for a single tap, 2 for a double tap, then 5 once the button is
+ * released.
  */
 export const BUTTON_SERVICE = '23ba7924-0000-1000-7450-346eac492e92';
 export const BUTTON_STATE = '23ba7925-0000-1000-7450-346eac492e92';
@@ -48,7 +50,10 @@ export function decodeButtonTap(value: Uint8Array): ButtonTap | null {
   return event === 1 ? 'single' : event === 2 ? 'double' : null;
 }
 
-/** The haptic service (haptic.c at 3f9c5c7): the phone writes 1, 2 or 3 for a vibration of 100, 300 or 500 ms. */
+/**
+ * The haptic service (firmware/omi/src/haptic.c at 3f9c5c7): the phone writes 1, 2 or 3 for a vibration of 100, 300
+ * or 500 ms.
+ */
 export const HAPTIC_SERVICE = 'cab1ab95-2ea5-4f4d-bb56-874b72cfc984';
 export const HAPTIC = 'cab1ab96-2ea5-4f4d-bb56-874b72cfc984';
 export const VIBRATION_100_MS = 1;

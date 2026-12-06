@@ -73,7 +73,7 @@ export function createPause(
     }
   }
 
-  async function mute(connection: LinkConnection) {
+  async function turnDown(connection: LinkConnection) {
     try {
       await twice(async () => {
         const [gain] = await connection.read(SETTINGS_SERVICE, MIC_GAIN);
@@ -85,16 +85,16 @@ export function createPause(
       notTurnedDown.update(() => false);
     } catch (error) {
       notTurnedDown.update(() => store.get());
-      logger.write({ level: 'warn', event: 'pause.muteFailed', details: { reason: reasonOf(error) } });
+      logger.write({ level: 'warn', event: 'pause.turnDownFailed', details: { reason: reasonOf(error) } });
     }
   }
 
-  async function unmute(connection: LinkConnection, gain: number) {
+  async function turnBackUp(connection: LinkConnection, gain: number) {
     try {
       await twice(() => connection.write(SETTINGS_SERVICE, MIC_GAIN, Uint8Array.of(gain)));
       await keepGainBefore(null);
     } catch (error) {
-      logger.write({ level: 'warn', event: 'pause.unmuteFailed', details: { reason: reasonOf(error) } });
+      logger.write({ level: 'warn', event: 'pause.turnBackUpFailed', details: { reason: reasonOf(error) } });
     }
   }
 
@@ -108,13 +108,13 @@ export function createPause(
   const serially = createQueue();
 
   /**
-   * Turns the microphone of the Device connected over `connection` down if the user has Paused, or gives it back its
-   * gain if they have resumed since it was turned down.
+   * Sets the microphone of the Device connected over `connection` as the Pause wants it: turned down if the user has
+   * Paused, or back to its gain if they have resumed since it was turned down.
    */
-  function bringDevice(connection: LinkConnection): Promise<void> {
+  function setMicrophone(connection: LinkConnection): Promise<void> {
     return serially(async () => {
-      if (store.get()) await mute(connection);
-      else if (gainBefore !== null) await unmute(connection, gainBefore);
+      if (store.get()) await turnDown(connection);
+      else if (gainBefore !== null) await turnBackUp(connection, gainBefore);
     });
   }
 
@@ -156,22 +156,22 @@ export function createPause(
     },
 
     /**
-     * Follows the Device just connected, and turns its microphone down if the user has Paused, as something else may
-     * have turned it up since; or gives it back its gain, if the user resumed while it was away. The returned function
-     * stops when it disconnects.
+     * The Device connected over `connection`: its microphone is turned down if the user has Paused, as something else
+     * may have turned it up since; or gets its gain back, if the user resumed while it was away.
      */
-    start(connection: LinkConnection): Unsubscribe {
+    connected(connection: LinkConnection) {
       device = connection;
-      void bringDevice(connection);
-      return () => {
-        if (device !== connection) return;
-        device = null;
-        if (store.get()) {
-          deviceAway().catch((error: unknown) => {
-            logger.write({ level: 'error', event: 'pause.failed', details: { reason: reasonOf(error) } });
-          });
-        }
-      };
+      void setMicrophone(connection);
+    },
+
+    /** The Device connected over `connection` disconnected: during a Pause, it keeps what it hears from then on. */
+    disconnected(connection: LinkConnection) {
+      if (device !== connection) return;
+      device = null;
+      if (!store.get()) return;
+      deviceAway().catch((error: unknown) => {
+        logger.write({ level: 'error', event: 'pause.failed', details: { reason: reasonOf(error) } });
+      });
     },
 
     /** Calls `begun` as each Pause begins, before the Device's microphone is turned down; the returned function stops. */
@@ -180,26 +180,36 @@ export function createPause(
       return () => followers.delete(begun);
     },
 
-    async pause() {
-      if (store.get()) return;
-      const period = { start: clock.now(), end: null, away: device === null };
-      kept = [...kept, period];
-      store.update(() => true);
-      for (const begun of followers) begun();
-      await database.run('INSERT INTO pauses (started_at, away) VALUES (?, ?)', [period.start, period.away ? 1 : 0]);
-      if (device) await bringDevice(device);
-    },
+    pause,
+    resume,
 
-    async resume() {
-      if (!store.get()) return;
-      const end = clock.now();
-      kept = kept.map((period) => (period.end === null ? { ...period, end } : period));
-      store.update(() => false);
-      notTurnedDown.update(() => false);
-      await database.run('UPDATE pauses SET ended_at = ? WHERE ended_at IS NULL', [end]);
-      if (device) await bringDevice(device);
+    /** Pauses, or resumes if the user has Paused. Resolves to whether the user has Paused then. */
+    async toggle(): Promise<boolean> {
+      if (store.get()) await resume();
+      else await pause();
+      return store.get();
     },
   };
+
+  async function pause() {
+    if (store.get()) return;
+    const period = { start: clock.now(), end: null, away: device === null };
+    kept = [...kept, period];
+    store.update(() => true);
+    for (const begun of followers) begun();
+    await database.run('INSERT INTO pauses (started_at, away) VALUES (?, ?)', [period.start, period.away ? 1 : 0]);
+    if (device) await setMicrophone(device);
+  }
+
+  async function resume() {
+    if (!store.get()) return;
+    const end = clock.now();
+    kept = kept.map((period) => (period.end === null ? { ...period, end } : period));
+    store.update(() => false);
+    notTurnedDown.update(() => false);
+    await database.run('UPDATE pauses SET ended_at = ? WHERE ended_at IS NULL', [end]);
+    if (device) await setMicrophone(device);
+  }
 }
 
 export type Pause = ReturnType<typeof createPause>;
