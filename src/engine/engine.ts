@@ -27,7 +27,7 @@ import { createLostAudio } from './lost-audio';
 import type { Notifications } from './notifications';
 import { shareDecoder, type OpusDecoder } from './opus';
 import { createPause } from './pause';
-import { followDevicePresence } from './presence';
+import { followDevicePresence } from './presence-log';
 import { createRetrieval } from './retrieval';
 import { createRetrievedAudio } from './retrieved-audio';
 import type { SecureStorage } from './secure-storage';

@@ -30,6 +30,14 @@ _Avoid_: mute, stop
 The single chronological sequence of audio, from Capture and Retrieval alike, that Conversations are cut from.
 _Avoid_: stream, buffer
 
+**Association**:
+Android's record that the paired Device belongs with the app, made once the user allows it in Android's dialog, from Android 16: Android then reports the Device's Presence to the app, and starts the app when the Device comes back in range.
+_Avoid_: pairing, bond, companion device
+
+**Presence**:
+Whether the associated Device is within reach of the phone, as Android reports it to the app: in range or out of range, and connected or not.
+_Avoid_: proximity, nearby
+
 ### Conversations
 
 **Conversation**:

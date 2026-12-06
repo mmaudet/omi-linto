@@ -176,6 +176,14 @@ describe('Association of the Device with the app', () => {
     expect(restarted.engine.getState().device.association).toBe('declined');
   });
 
+  it('logs that the user chose Not now', async () => {
+    const { engine, logs } = await pairedBefore();
+
+    await engine.commands.declineAssociation();
+
+    expect(logs.entries).toContainEqual({ level: 'info', event: 'device.associationDeclined' });
+  });
+
   it('is not offered, and the app connects all the same, when Android cannot tell whether the Device is associated', async () => {
     const deviceAssociation = new FakeDeviceAssociation();
     const before = await createTestEngine({ deviceAssociation });

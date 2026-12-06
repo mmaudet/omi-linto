@@ -1,4 +1,5 @@
-export { canAssociate, canFindDevice } from './device';
+export { canAssociate } from './association-offer';
+export { canFindDevice } from './device';
 export { createEngine } from './engine';
 export { reasonOf } from './errors';
 export { SILENCE_DURATIONS } from './settings';
