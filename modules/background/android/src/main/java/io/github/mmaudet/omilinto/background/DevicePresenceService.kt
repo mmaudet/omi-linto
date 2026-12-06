@@ -3,7 +3,6 @@ package io.github.mmaudet.omilinto.background
 import android.companion.CompanionDeviceService
 import android.companion.DevicePresenceEvent
 import android.os.Build
-import android.util.Log
 import androidx.annotation.RequiresApi
 
 /**
@@ -15,6 +14,7 @@ import androidx.annotation.RequiresApi
 class DevicePresenceService : CompanionDeviceService() {
   @RequiresApi(Build.VERSION_CODES.BAKLAVA)
   override fun onDevicePresenceEvent(event: DevicePresenceEvent) {
+    val at = System.currentTimeMillis()
     val change =
       when (event.event) {
         DevicePresenceEvent.EVENT_BLE_APPEARED -> "appeared"
@@ -24,21 +24,9 @@ class DevicePresenceService : CompanionDeviceService() {
         // The app has no self-managed association, and the removal of an association is not a change of presence.
         else -> return
       }
-    // Kept first, for the engine that Capture starts to log it.
-    DevicePresence.keep(this, System.currentTimeMillis(), change)
-    if (change == "appeared") startCapture()
-  }
-
-  private fun startCapture() {
-    try {
-      CaptureService.startForDevice(this)
-    } catch (refused: IllegalStateException) {
-      // Android may refuse a foreground service started from the background: Capture then waits for the app to open.
-      Log.w(TAG, "Android did not let Capture start for the Device in range", refused)
-    }
-  }
-
-  private companion object {
-    const val TAG = "OmiLintoPresence"
+    // Kept once Capture tried to start, to say why it could not: the service, and the engine it starts, which logs the
+    // report, run only after this method returns, on the same main thread.
+    val captureNotStarted = if (change == "appeared") CaptureService.startForDevice(this) else null
+    DevicePresence.keep(this, at, change, captureNotStarted)
   }
 }

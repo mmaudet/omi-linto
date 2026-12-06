@@ -25,6 +25,23 @@ describe('Presence of the Device', () => {
     });
   });
 
+  it('logs why the app could not start Capture when Android reported the Device in range', async () => {
+    const devicePresence = new FakeDevicePresence();
+    devicePresence.report({ ...BACK_IN_RANGE, captureNotStarted: 'The Nearby devices permission is off' });
+
+    const { logs } = await createTestEngine({ devicePresence });
+
+    expect(logs.entries).toContainEqual({
+      level: 'warn',
+      event: 'device.presence',
+      details: {
+        reportedAt: '2026-12-06T13:40:05.000Z',
+        change: 'appeared',
+        captureNotStarted: 'The Nearby devices permission is off',
+      },
+    });
+  });
+
   it('logs the changes Android reported while the app was not running after the exits, before the Device reconnects', async () => {
     const appExits = new FakeAppExits();
     const devicePresence = new FakeDevicePresence();

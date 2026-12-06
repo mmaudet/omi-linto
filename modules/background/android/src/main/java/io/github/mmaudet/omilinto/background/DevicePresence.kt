@@ -15,6 +15,7 @@ import org.json.JSONObject
 internal object DevicePresence {
   private const val FILE = "devicePresence"
   private const val REPORTS = "reports"
+  private const val CAPTURE_NOT_STARTED = "captureNotStarted"
 
   /** Told of each report once it is kept; null while none listens, as when the app's JavaScript does not run. */
   @Volatile
@@ -35,12 +36,15 @@ internal object DevicePresence {
     }
   }
 
-  /** Keeps a report: `change` happened at `at`, in milliseconds since the Unix epoch. */
-  fun keep(context: Context, at: Long, change: String) {
+  /**
+   * Keeps a report: `change` happened at `at`, in milliseconds since the Unix epoch; `captureNotStarted` says why the
+   * app could not start Capture for it, if so.
+   */
+  fun keep(context: Context, at: Long, change: String, captureNotStarted: String?) {
     synchronized(this) {
       val preferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
       val reports = JSONArray(preferences.getString(REPORTS, "[]"))
-      reports.put(JSONObject().put("at", at).put("change", change))
+      reports.put(JSONObject().put("at", at).put("change", change).putOpt(CAPTURE_NOT_STARTED, captureNotStarted))
       // Written at once: Android may end the process as soon as the report is handled.
       preferences.edit().putString(REPORTS, reports.toString()).commit()
     }
@@ -55,8 +59,12 @@ internal object DevicePresence {
       preferences.edit().remove(REPORTS).commit()
       List(reports.length()) { index ->
         val report = reports.getJSONObject(index)
-        // The long goes as a double, which holds it exactly.
-        mapOf("at" to report.getLong("at").toDouble(), "change" to report.getString("change"))
+        buildMap<String, Any> {
+          // The long goes as a double, which holds it exactly.
+          put("at", report.getLong("at").toDouble())
+          put("change", report.getString("change"))
+          if (report.has(CAPTURE_NOT_STARTED)) put(CAPTURE_NOT_STARTED, report.getString(CAPTURE_NOT_STARTED))
+        }
       }
     }
 }

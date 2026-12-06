@@ -7,6 +7,11 @@ export interface PresenceReport {
    * Device opened, or closed, whichever app opened it.
    */
   readonly change: 'appeared' | 'disappeared' | 'connected' | 'disconnected';
+  /**
+   * Why the app could not start Capture when Android reported the Device in range while the app did not run; absent
+   * when it started Capture, or had no need to.
+   */
+  readonly captureNotStarted?: string;
 }
 
 /**

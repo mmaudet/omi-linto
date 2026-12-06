@@ -30,6 +30,8 @@ export interface DevicePresenceReport {
   /** When Android reported it, in milliseconds since the Unix epoch. */
   readonly at: number;
   readonly change: 'appeared' | 'disappeared' | 'connected' | 'disconnected';
+  /** Why the service could not start Capture for the Device in range; absent when it started it, or had no need to. */
+  readonly captureNotStarted?: string;
 }
 
 /** How Android's association dialog ended. */

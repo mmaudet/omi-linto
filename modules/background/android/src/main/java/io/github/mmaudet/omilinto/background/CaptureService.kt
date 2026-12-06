@@ -29,7 +29,7 @@ class CaptureService : Service() {
     val withoutJavaScript = host.currentReactContext == null
     // Android also ends the app's process when the user takes back the Nearby devices permission, without which the
     // service may not run in the foreground: the service then waits for the engine to start it again.
-    if (withoutJavaScript && !mayConnectToDevices()) {
+    if (withoutJavaScript && !mayConnectToDevices(this)) {
       stopSelf()
       return START_NOT_STICKY
     }
@@ -64,10 +64,6 @@ class CaptureService : Service() {
     handler.postDelayed({ if (host.currentReactContext == null) stopSelf() }, JAVASCRIPT_START_LIMIT_MS)
   }
 
-  /** Whether the app may connect to Bluetooth devices, which Android asks of a foreground service of this type. */
-  private fun mayConnectToDevices() =
-    checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-
   companion object {
     /** How long the JavaScript may take to start after Android starts the service again: a few seconds on a Pixel. */
     private const val JAVASCRIPT_START_LIMIT_MS = 30_000L
@@ -96,12 +92,26 @@ class CaptureService : Service() {
 
     /**
      * Starts the service for the Device associated with the app, which Android reports in range: unless it runs
-     * already, or the app's JavaScript runs, and with it the engine, which decides whether Capture runs.
+     * already, or the app's JavaScript runs, and with it the engine, which decides whether Capture runs. Returns why it
+     * could not start it, or null.
      */
-    internal fun startForDevice(context: Context) {
-      if (running || reactHost(context).currentReactContext != null) return
-      context.startForegroundService(Intent(context, CaptureService::class.java))
+    internal fun startForDevice(context: Context): String? {
+      if (running || reactHost(context).currentReactContext != null) return null
+      // Started this way, the service must run in the foreground, which it may not without the permission: Android
+      // would end the app as the service stops.
+      if (!mayConnectToDevices(context)) return "The Nearby devices permission is off"
+      return try {
+        context.startForegroundService(Intent(context, CaptureService::class.java))
+        null
+      } catch (refused: IllegalStateException) {
+        // Android may refuse a foreground service started from the background: Capture then waits for the app to open.
+        "Android did not let it start from the background: ${refused.message}"
+      }
     }
+
+    /** Whether the app may connect to Bluetooth devices, which Android asks of a foreground service of this type. */
+    private fun mayConnectToDevices(context: Context) =
+      context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
     private fun reactHost(context: Context): ReactHost =
       checkNotNull((context.applicationContext as ReactApplication).reactHost)
