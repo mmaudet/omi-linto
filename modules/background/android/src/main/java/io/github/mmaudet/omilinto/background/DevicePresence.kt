@@ -3,8 +3,6 @@ package io.github.mmaudet.omilinto.background
 import android.companion.CompanionDeviceManager
 import android.companion.ObservingDevicePresenceRequest
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,8 +24,7 @@ internal object DevicePresence {
    * reporting it after the app's process ends.
    */
   fun observe(context: Context) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return
-    if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_COMPANION_DEVICE_SETUP)) return
+    if (!DeviceAssociation.available(context)) return
     val manager = context.getSystemService(CompanionDeviceManager::class.java)
     for (association in manager.myAssociations) {
       manager.startObservingDevicePresence(

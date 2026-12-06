@@ -1,7 +1,6 @@
 package io.github.mmaudet.omilinto.background
 
 import android.content.Context
-import android.os.Build
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -77,8 +76,15 @@ class BackgroundModule : Module() {
 
     AsyncFunction("associateDevice") { address: String, promise: Promise ->
       val activity = appContext.currentActivity ?: throw Exceptions.MissingActivity()
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) throw UnsupportedOperationException("Before Android 16")
-      DeviceAssociation.associate(activity, address, promise)
+      if (!DeviceAssociation.available(activity)) {
+        throw UnsupportedOperationException("This phone cannot associate a Device with the app")
+      }
+      DeviceAssociation.associate(
+        activity,
+        address,
+        onEnded = { outcome -> promise.resolve(outcome) },
+        onError = { message -> promise.reject("ERR_DEVICE_ASSOCIATION", message, null) },
+      )
     }
 
     OnDestroy {

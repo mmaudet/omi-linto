@@ -60,6 +60,14 @@ export function canFindDevice(state: DeviceState): boolean {
 }
 
 /**
+ * Whether the user can have Android associate the paired Device with the app now: Android offers it, and the pairing's
+ * connection is not under way, during which the phone could not let the Device go.
+ */
+export function canAssociate(state: DeviceState): boolean {
+  return state.paired !== null && state.association === 'offered' && state.connection !== 'connecting';
+}
+
+/**
  * Finds the user's Device, connects to it again whenever it comes back, and keeps the Device state current.
  * `onConnected` runs each time the Device connects; the function it returns runs when the Device disconnects.
  */
@@ -84,10 +92,10 @@ export function createDeviceController(
   /** Stops what `onConnected` started; null while the Device is not connected. */
   let disconnected: Unsubscribe | null = null;
   /**
-   * Whether Android's association dialog looks for the Device paired before: it finds the Device only while the Device
-   * advertises, which it stops doing while connected, so the app does not connect to it meanwhile.
+   * Whether the phone holds off connecting to the paired Device while Android's association dialog looks for it: the
+   * dialog finds the Device only while the Device advertises, which it stops doing while connected.
    */
-  let associating = false;
+  let heldForDialog = false;
 
   function set(change: Partial<DeviceState>) {
     store.update((state) => ({ ...state, ...change }));
@@ -139,7 +147,7 @@ export function createDeviceController(
    */
   function reconnect() {
     const { paired, connection, bluetoothAccess, bluetooth } = store.get();
-    if (!paired || connection !== 'disconnected' || waiting || lookout || associating) return;
+    if (!paired || connection !== 'disconnected' || waiting || lookout || heldForDialog) return;
     if (bluetoothAccess !== 'granted' || bluetooth !== 'on') return;
     if (heardDevices.has(paired.id)) waitForDevice(paired.id);
     // The app runs one scan at a time: the lookout waits for the end of the user's search.
@@ -338,9 +346,7 @@ export function createDeviceController(
       if (store.get().connection !== 'disconnected') return;
       stopScan();
       // The user's choice replaces the Device the phone waited for, even when it is the same one.
-      stopLookout();
-      waiting?.cancel();
-      waiting = null;
+      letDeviceGo();
       const name = store.get().nearby.find((device) => device.id === id)?.name ?? null;
       // The Devices found are no longer an offer: the user has chosen, and the chosen one stops advertising.
       set({ paired: { id, name }, nearby: [], connection: 'connecting', problem: null, association: 'notOffered' });
@@ -365,16 +371,15 @@ export function createDeviceController(
 
     /** Asks Android to associate the paired Device with the app; the Device disconnects while Android looks for it. */
     async associate() {
-      const { paired, association: state, connection } = store.get();
-      // During the pairing's connection, the app could not let the Device go.
-      if (!paired || state !== 'offered' || connection === 'connecting') return;
-      associating = true;
+      const { paired } = store.get();
+      if (!paired || !canAssociate(store.get())) return;
+      heldForDialog = true;
       letDeviceGo();
       // Past its search, the dialog has found the Device, or will not once the phone connects to it: the user may take
       // their time to answer.
       const endHold = () => {
-        if (!associating) return;
-        associating = false;
+        if (!heldForDialog) return;
+        heldForDialog = false;
         reconnect();
       };
       const cancelHoldTimeout = timers.after(ASSOCIATION_SEARCH_MS, endHold);

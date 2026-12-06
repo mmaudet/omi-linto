@@ -143,8 +143,8 @@ function open(
   return { connection, cancel };
 }
 
-/** The connection made to the peripheral with this id; `close` ends it as a cancel of its attempt does. */
-function linkConnection(manager: BleManager, id: string, close: () => void): LinkConnection {
+/** The connection made to the peripheral with this id; its `close` runs `cancel`, which cancels the attempt that made it. */
+function linkConnection(manager: BleManager, id: string, cancel: () => void): LinkConnection {
   return {
     async read(service, characteristic) {
       const { value } = await manager.readCharacteristicForDevice(id, service, characteristic);
@@ -163,7 +163,7 @@ function linkConnection(manager: BleManager, id: string, close: () => void): Lin
       await manager.writeCharacteristicWithResponseForDevice(id, service, characteristic, encodeBase64(value));
     },
 
-    close,
+    close: cancel,
   };
 }
 

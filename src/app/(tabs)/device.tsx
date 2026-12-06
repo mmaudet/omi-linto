@@ -1,6 +1,7 @@
 import { Linking } from 'react-native';
 
 import {
+  canAssociate,
   canFindDevice,
   type DeviceState,
   type EngineCommands,
@@ -186,8 +187,7 @@ function AssociationCard({ device, commands, strings }: Props) {
       <Button
         label={associating ? strings.associationSearching : strings.associationContinue}
         busy={associating}
-        // During the pairing's connection, the app cannot let the Device go.
-        disabled={associating || device.connection === 'connecting'}
+        disabled={!canAssociate(device)}
         onPress={() => void commands.associateDevice()}
       />
       <Button
