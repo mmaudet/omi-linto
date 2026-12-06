@@ -3,8 +3,8 @@ import { useEngine, useEngineState } from '@/ui/engine';
 import { useStrings } from '@/ui/strings';
 
 /**
- * The Pause: whether the user has Paused, which the screen reader announces, and the button to Pause or resume.
- * `deviceButton` also says what the Device's button does.
+ * The Pause: whether the user has Paused, and the button to Pause or resume. The screen reader announces the changes
+ * wherever the user is (pause-announcer.tsx). `deviceButton` also says what the Device's button does.
  */
 export function PauseCard({ deviceButton = false }: { deviceButton?: boolean }) {
   const paused = useEngineState((state) => state.paused);
@@ -14,7 +14,7 @@ export function PauseCard({ deviceButton = false }: { deviceButton?: boolean }) 
   return (
     <Card>
       {paused && <Heading>{strings.paused}</Heading>}
-      {paused && <Body announceChanges>{micNotTurnedDown ? strings.micNotTurnedDown : strings.explanation}</Body>}
+      {paused && <Body>{micNotTurnedDown ? strings.micNotTurnedDown : strings.explanation}</Body>}
       <Button
         label={paused ? strings.resume : strings.pause}
         onPress={() => void (paused ? commands.resume() : commands.pause())}

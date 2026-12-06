@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 
 import { appEngine } from '@/adapters/app-engine';
 import { EngineProvider } from '@/ui/engine';
+import { PauseAnnouncer } from '@/ui/pause-announcer';
 import { useStrings } from '@/ui/strings';
 import { useNavigationTheme } from '@/ui/theme';
 
@@ -13,6 +14,7 @@ export default function RootLayout() {
   const strings = useStrings();
   return (
     <EngineProvider engine={appEngine()}>
+      <PauseAnnouncer />
       <ThemeProvider value={theme}>
         <StatusBar style="auto" />
         <Stack>

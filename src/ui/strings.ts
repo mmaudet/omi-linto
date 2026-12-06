@@ -144,6 +144,9 @@ const en = {
     paused: 'Paused',
     explanation: 'The phone keeps nothing. The Device’s microphone is turned down, not off.',
     micNotTurnedDown: 'The phone keeps nothing. The Device’s microphone could not be turned down.',
+    /** What the screen reader says as the user Pauses, or resumes. */
+    pausedAnnouncement: 'Paused. The phone keeps nothing.',
+    resumedAnnouncement: 'Capture resumes.',
     deviceButton:
       'A double tap on the Device’s button also Pauses or resumes. A single tap closes the Conversation in progress.',
   },
@@ -322,6 +325,8 @@ const fr: Strings = {
     paused: 'En pause',
     explanation: 'Le téléphone ne garde rien. Le micro de l’appareil est baissé, pas coupé.',
     micNotTurnedDown: 'Le téléphone ne garde rien. Le micro de l’appareil n’a pas pu être baissé.',
+    pausedAnnouncement: 'En pause. Le téléphone ne garde rien.',
+    resumedAnnouncement: 'La capture reprend.',
     deviceButton:
       'Un double appui sur le bouton de l’appareil met aussi en pause ou reprend. Un appui simple termine la conversation en cours.',
   },
