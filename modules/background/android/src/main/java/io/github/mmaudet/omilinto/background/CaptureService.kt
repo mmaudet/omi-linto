@@ -10,22 +10,26 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import com.facebook.react.ReactApplication
+import com.facebook.react.ReactHost
 
 /**
  * Keeps the app's process running while the app is closed and the screen is off, so that Capture goes on: a
  * foreground service of the connectedDevice type, with the persistent notification that shows the Capture state.
- * When Android ends the app's process, it starts the service again, and the service starts the app's JavaScript:
- * the app's entry, index.ts, starts the engine as it loads.
+ * When Android ends the app's process, it starts the service again; when it reports the Device associated with the
+ * app in range while the app does not run, the device presence service starts it. Started without the app's
+ * JavaScript, the service starts it: the app's entry, index.ts, starts the engine as it loads.
  */
 class CaptureService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    // Android starts the service again, without an intent, after it ends the app's process.
-    val restartedByAndroid = intent == null
+    val host = reactHost(this)
+    // Without the app's JavaScript, Android started the service, again after it ended the app's process, or for the
+    // Device in range: the engine, which starts it otherwise, has checked nothing.
+    val withoutJavaScript = host.currentReactContext == null
     // Android also ends the app's process when the user takes back the Nearby devices permission, without which the
     // service may not run in the foreground: the service then waits for the engine to start it again.
-    if (restartedByAndroid && !mayConnectToDevices()) {
+    if (withoutJavaScript && !mayConnectToDevices()) {
       stopSelf()
       return START_NOT_STICKY
     }
@@ -37,7 +41,7 @@ class CaptureService : Service() {
       ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
     )
     running = true
-    if (restartedByAndroid) startJavaScript()
+    if (withoutJavaScript) startJavaScript(host)
     // Android starts the service again after it ends the app's process, unless the user force-stops the app.
     return START_STICKY
   }
@@ -55,8 +59,7 @@ class CaptureService : Service() {
    * updates the notification. Should the JavaScript not run a while later, as with the development build, which loads
    * it from Metro, the service stops rather than show a Capture that does not run.
    */
-  private fun startJavaScript() {
-    val host = checkNotNull((application as ReactApplication).reactHost)
+  private fun startJavaScript(host: ReactHost) {
     host.start()
     handler.postDelayed({ if (host.currentReactContext == null) stopSelf() }, JAVASCRIPT_START_LIMIT_MS)
   }
@@ -90,6 +93,18 @@ class CaptureService : Service() {
       }
       context.startForegroundService(Intent(context, CaptureService::class.java))
     }
+
+    /**
+     * Starts the service for the Device associated with the app, which Android reports in range: unless it runs
+     * already, or the app's JavaScript runs, and with it the engine, which decides whether Capture runs.
+     */
+    internal fun startForDevice(context: Context) {
+      if (running || reactHost(context).currentReactContext != null) return
+      context.startForegroundService(Intent(context, CaptureService::class.java))
+    }
+
+    private fun reactHost(context: Context): ReactHost =
+      checkNotNull((context.applicationContext as ReactApplication).reactHost)
 
     /** Keeps what the notification says, for the service's start and for its restart by Android. */
     private fun keepContent(context: Context, content: Content) {

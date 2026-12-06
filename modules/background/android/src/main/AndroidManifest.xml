@@ -8,6 +8,8 @@
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <!-- Android's reports of the presence of the Device associated with the app, from Android 16. -->
   <uses-permission android:name="android.permission.REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE" />
+  <!-- Starting Capture from the background when Android reports that Device in range. -->
+  <uses-permission android:name="android.permission.REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND" />
 
   <application>
     <service
