@@ -24,6 +24,11 @@ export class NodeSqliteDatabase implements Database {
     this.sqlite.exec('PRAGMA query_only = ON');
   }
 
+  /** The user frees some of the phone's storage: writes succeed again. */
+  makeRoom() {
+    this.sqlite.exec('PRAGMA query_only = OFF');
+  }
+
   /**
    * The app's process dies during its next write, as when the battery runs out: the statement never ends and changes
    * nothing. The test then starts the app again (see `restart`).

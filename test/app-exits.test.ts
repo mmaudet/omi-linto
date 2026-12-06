@@ -47,7 +47,22 @@ describe('Exits of the app', () => {
     await scanAndPair(engine, bluetooth.addDevice());
 
     expect(engine.getState().device.connection).toBe('connected');
-    expect(logs.events()).toContain('app.exitsReadFailed');
+    expect(logs.events()).toContain('app.exitsLogFailed');
+  });
+
+  it('leaves the exits to the next start when the phone’s storage is full, and logs each once', async () => {
+    const appExits = new FakeAppExits();
+    const before = await createTestEngine({ appExits });
+    appExits.record(NIGHT_KILL);
+    before.database.fillUp();
+
+    const full = await before.restart();
+    full.database.makeRoom();
+    const after = await full.restart();
+
+    expect(full.logs.events()).toContain('app.exitsLogFailed');
+    const logged = [...full.logs.entries, ...after.logs.entries].filter((entry) => entry.event === 'app.exited');
+    expect(logged).toHaveLength(1);
   });
 
   it('logs at the next start only the exits Android recorded since', async () => {

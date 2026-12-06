@@ -220,7 +220,7 @@ export function createEngine(ports: EnginePorts): Engine {
       });
       // Why the app's process ended before: Android tells it, and the log keeps it.
       await logAppExits(ports).catch((error: unknown) => {
-        ports.logger.write({ level: 'warn', event: 'app.exitsReadFailed', details: { reason: reasonOf(error) } });
+        ports.logger.write({ level: 'warn', event: 'app.exitsLogFailed', details: { reason: reasonOf(error) } });
       });
     },
     getState: store.get,
