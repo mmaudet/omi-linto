@@ -1,8 +1,10 @@
 package io.github.mmaudet.omilinto.background
 
+import android.Manifest
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import com.facebook.react.ReactApplication
@@ -19,6 +21,12 @@ class CaptureService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     // Android starts the service again, without an intent, after it ends the app's process.
     val restartedByAndroid = intent == null
+    // Android also ends the app's process when the user takes back the Nearby devices permission, without which the
+    // service may not run in the foreground: the service then waits for the engine to start it again.
+    if (restartedByAndroid && !mayConnectToDevices()) {
+      stopSelf()
+      return START_NOT_STICKY
+    }
     // Started either way, the service must run in the foreground: Android ends the app if it stops before. Its
     // notification says what keepRunning last asked, which Android has written to the disk once the service started.
     startForeground(
@@ -38,6 +46,10 @@ class CaptureService : Service() {
     running = false
     super.onDestroy()
   }
+
+  /** Whether the app may connect to Bluetooth devices, which Android asks of a foreground service of this type. */
+  private fun mayConnectToDevices() =
+    checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
   companion object {
     /** The preferences file that keeps what the notification says, for the service's restart by Android. */
